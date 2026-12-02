@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTerminal } from '../context/TerminalContext';
+import { getExchangeMeta } from '../data/exchanges';
 import { getCoin } from '../data/market';
 import type { DivergenceSignal } from '../types';
 import { formatPrice } from '../types';
@@ -37,7 +38,7 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
         <CoinIcon base={coin.base} color={coin.color} size={28} />
         <span className="feed-signal-coin">
           <b>{coin.base}<small>/USDT</small></b>
-          <small>{signal.timeframe.toUpperCase()} · {timeAgo(signal.detectedAt)}</small>
+          <small>{getExchangeMeta(signal.exchange).name} · {signal.timeframe.toUpperCase()} · {timeAgo(signal.detectedAt)}</small>
         </span>
         <span className={`feed-direction ${signal.direction}`}>
           {signal.direction === 'bullish' ? '↗' : '↘'}

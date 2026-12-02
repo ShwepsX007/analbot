@@ -27,6 +27,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import SignalBadge, { CoinIcon, ConfidenceMeter } from '../components/SignalBadge';
 import { useTerminal } from '../context/TerminalContext';
+import { EXCHANGES, getExchangeMeta } from '../data/exchanges';
 import { COINS, getCoin } from '../data/market';
 import {
   TIMEFRAMES,
@@ -53,7 +54,7 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
       <div className="signal-result-top">
         <div className="signal-result-coin">
           <CoinIcon base={coin.base} color={coin.color} size={34} />
-          <div><b>{coin.base}<small>/USDT</small></b><span>{coin.name}</span></div>
+          <div><b>{coin.base}<small>/USDT</small></b><span>{getExchangeMeta(signal.exchange).name} · {coin.name}</span></div>
         </div>
         <div className="signal-result-meta"><span className="tf-badge">{signal.timeframe.toUpperCase()}</span><small>{timeAgo(signal.detectedAt)}</small></div>
       </div>
@@ -99,6 +100,10 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
 export default function DivergencesPage() {
   const navigate = useNavigate();
   const {
+    exchange,
+    setExchange,
+    tickers,
+    marketStatus,
     settings,
     updateSettings,
     signals,
@@ -117,8 +122,8 @@ export default function DivergencesPage() {
   const [advancedOpen, setAdvancedOpen] = useState(true);
 
   const eligibleCoins = useMemo(
-    () => COINS.filter((coin) => coin.volume24h >= settings.minVolume),
-    [settings.minVolume],
+    () => COINS.filter((coin) => (tickers[coin.symbol]?.quoteVolume24h ?? -1) >= settings.minVolume),
+    [settings.minVolume, tickers],
   );
   const filteredSignals = useMemo(
     () => signals.filter((signal) => {
@@ -131,7 +136,11 @@ export default function DivergencesPage() {
 
   const bullishCount = signals.filter((signal) => signal.direction === 'bullish').length;
   const bearishCount = signals.length - bullishCount;
-  const canStart = settings.timeframes.length > 0 && (settings.regular || settings.hidden) && eligibleCoins.length > 0;
+  const exchangeMeta = getExchangeMeta(exchange);
+  const canStart = settings.timeframes.length > 0
+    && (settings.regular || settings.hidden)
+    && marketStatus !== 'loading'
+    && (eligibleCoins.length > 0 || marketStatus === 'error');
 
   const toggleTimeframe = (timeframe: Timeframe) => {
     const next = settings.timeframes.includes(timeframe)
@@ -155,8 +164,11 @@ export default function DivergencesPage() {
           <p>Поиск расхождений между движением цены и моментумом по всем монетам рынка.</p>
         </div>
         <div className="intro-status">
-          <span className="status-dot" />
-          <div><b>Сканер {isScanning ? 'работает' : 'готов'}</b><small>{isScanning ? scanMessage : 'Демонстрационный рынок · 16 монет'}</small></div>
+          <span className={`status-dot ${marketStatus === 'error' ? 'error' : ''}`} />
+          <div>
+            <b>Сканер {isScanning ? 'работает' : marketStatus === 'loading' ? 'подключается' : 'готов'}</b>
+            <small>{isScanning ? scanMessage : `${exchangeMeta.name} Spot · ${marketStatus === 'online' ? 'Public API' : marketStatus === 'loading' ? 'загрузка рынка' : 'нет соединения'}`}</small>
+          </div>
         </div>
       </section>
 
@@ -165,6 +177,23 @@ export default function DivergencesPage() {
           <div className="settings-heading">
             <div><span className="panel-icon purple"><SlidersHorizontal size={17} /></span><div><h2>Параметры поиска</h2><p>Настройте область сканирования</p></div></div>
             <button className="icon-button subtle" onClick={() => updateSettings(DEFAULT_SETTINGS_RESET)} aria-label="Сбросить настройки"><RotateCcw size={15} /></button>
+          </div>
+
+          <div className="settings-section">
+            <div className="setting-label"><span><Database size={14} />Биржа</span><small>Spot · Public API</small></div>
+            <div className="exchange-options">
+              {EXCHANGES.map((item) => (
+                <button
+                  key={item.id}
+                  className={exchange === item.id ? 'selected' : ''}
+                  onClick={() => setExchange(item.id)}
+                >
+                  <i style={{ background: item.color, boxShadow: `0 0 7px ${item.color}44` }} />
+                  {item.name}
+                  {exchange === item.id && <Check size={11} />}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="settings-section">
@@ -267,7 +296,16 @@ export default function DivergencesPage() {
           >
             {isScanning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
           </button>
-          {!canStart && <p className="settings-warning">Выберите хотя бы один таймфрейм и тип дивергенции.</p>}
+          {marketStatus === 'error' && <p className="settings-warning">Нет соединения с {exchangeMeta.name}. Нажмите «Пуск поиска» для повторной попытки.</p>}
+          {!canStart && marketStatus !== 'error' && (
+            <p className="settings-warning">
+              {marketStatus === 'loading'
+                ? 'Загружаем актуальные объёмы торгов…'
+                : eligibleCoins.length === 0
+                  ? 'Нет монет с заданным объёмом торгов.'
+                  : 'Выберите хотя бы один таймфрейм и тип дивергенции.'}
+            </p>
+          )}
 
           {(isScanning || progress > 0) && (
             <div className="scan-progress-block">

@@ -4,6 +4,18 @@ export type Timeframe = (typeof TIMEFRAMES)[number];
 export type DivergenceType = 'bullish' | 'bearish' | 'hidden_bullish' | 'hidden_bearish';
 export type DivergenceKind = 'regular' | 'hidden';
 export type Direction = 'bullish' | 'bearish';
+export type ExchangeId = 'binance' | 'bybit' | 'gate';
+export type FeedStatus = 'connecting' | 'live' | 'polling' | 'error';
+
+export interface MarketTicker {
+  symbol: string;
+  lastPrice: number;
+  change24h: number;
+  high24h: number;
+  low24h: number;
+  volume24h: number;
+  quoteVolume24h: number;
+}
 
 export interface Candle {
   time: number;
@@ -26,6 +38,7 @@ export interface Coin {
 
 export interface DivergenceSignal {
   id: string;
+  exchange: ExchangeId;
   symbol: string;
   timeframe: Timeframe;
   type: DivergenceType;

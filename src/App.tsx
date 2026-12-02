@@ -19,7 +19,7 @@ export default function App() {
           <footer className="app-footer">
             <span>ANALBOT <i>·</i> Formation Terminal</span>
             <span>RSI Divergence Engine v0.1</span>
-            <span>Демонстрационные данные · Не является инвестиционной рекомендацией</span>
+            <span>Публичные рыночные данные · Не является инвестиционной рекомендацией</span>
           </footer>
         </div>
       </TerminalProvider>

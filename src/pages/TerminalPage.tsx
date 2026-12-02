@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -22,7 +22,9 @@ import PriceChart from '../components/PriceChart';
 import SignalFeed from '../components/SignalFeed';
 import SignalBadge, { CoinIcon, ConfidenceMeter } from '../components/SignalBadge';
 import { useTerminal } from '../context/TerminalContext';
-import { COINS, generateCandles, getCoin, getCoinChange, getTimeframeSeconds } from '../data/market';
+import { EXCHANGES, getExchangeMeta } from '../data/exchanges';
+import { fetchCandles } from '../data/exchanges/marketData';
+import { COINS, getCoin, getTimeframeSeconds } from '../data/market';
 import { getLatestRSI } from '../lib/indicators';
 import { TIMEFRAMES, divergenceLabel, formatPrice, formatVolume, type DivergenceSignal } from '../types';
 
@@ -87,6 +89,10 @@ function SignalDetails({ signal, onClose }: { signal: DivergenceSignal; onClose:
 export default function TerminalPage() {
   const navigate = useNavigate();
   const {
+    exchange,
+    setExchange,
+    tickers,
+    marketStatus,
     signals,
     selectedSignal,
     selectedSymbol,
@@ -101,44 +107,56 @@ export default function TerminalPage() {
     settings,
   } = useTerminal();
   const coin = getCoin(selectedSymbol);
-  const [liveMarket, setLiveMarket] = useState(() => ({
-    price: coin.price,
-    change: getCoinChange(selectedSymbol, selectedTimeframe),
-  }));
+  const selectedTicker = tickers[selectedSymbol];
+  const [liveMarket, setLiveMarket] = useState<{ price: number; change: number } | null>(null);
+  const [currentRsi, setCurrentRsi] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    setLiveMarket({ price: getCoin(selectedSymbol).price, change: getCoinChange(selectedSymbol, selectedTimeframe) });
-  }, [selectedSymbol, selectedTimeframe]);
+    setLiveMarket(null);
+    setCurrentRsi(null);
+  }, [exchange, selectedSymbol, selectedTimeframe]);
+
+  useEffect(() => {
+    if (selectedTicker) {
+      setLiveMarket({ price: selectedTicker.lastPrice, change: selectedTicker.change24h });
+    }
+  }, [selectedTicker]);
+
+  useEffect(() => {
+    let active = true;
+    fetchCandles(exchange, selectedSymbol, selectedTimeframe, 300)
+      .then((candles) => {
+        if (active) setCurrentRsi(getLatestRSI(candles, settings.rsiPeriod));
+      })
+      .catch(() => {
+        if (active) setCurrentRsi(null);
+      });
+    return () => { active = false; };
+  }, [exchange, selectedSymbol, selectedTimeframe, settings.rsiPeriod]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const handleLivePrice = useCallback((price: number, change: number) => {
-    setLiveMarket({ price, change });
+  const handleLivePrice = useCallback((price: number) => {
+    setLiveMarket((current) => ({ price, change: current?.change ?? 0 }));
   }, []);
 
-  const marketStats = useMemo(() => {
-    const candles = generateCandles(selectedSymbol, selectedTimeframe);
-    const recent = candles.slice(-24);
-    return {
-      high: Math.max(...recent.map((candle) => candle.high)),
-      low: Math.min(...recent.map((candle) => candle.low)),
-      rsi: getLatestRSI(candles, settings.rsiPeriod),
-      volume: coin.volume24h,
-    };
-  }, [selectedSymbol, selectedTimeframe, settings.rsiPeriod, coin.volume24h]);
-
-  const chartSignal = selectedSignal?.symbol === selectedSymbol && selectedSignal.timeframe === selectedTimeframe
+  const chartSignal = selectedSignal?.exchange === exchange
+    && selectedSignal.symbol === selectedSymbol
+    && selectedSignal.timeframe === selectedTimeframe
     ? selectedSignal
     : null;
   const chartRsiPeriod = chartSignal?.rsiPeriod ?? settings.rsiPeriod;
 
   const secondsLeft = getTimeframeSeconds(selectedTimeframe) - Math.floor(now / 1000) % getTimeframeSeconds(selectedTimeframe);
   const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`;
-  const positive = liveMarket.change >= 0;
+  const displayPrice = liveMarket?.price ?? selectedTicker?.lastPrice;
+  const displayChange = selectedTicker?.change24h ?? liveMarket?.change;
+  const positive = (displayChange ?? 0) >= 0;
+  const exchangeMeta = getExchangeMeta(exchange);
 
   return (
     <main className="page terminal-page">
@@ -156,17 +174,23 @@ export default function TerminalPage() {
             </span>
           </label>
           <div className="market-price-block">
-            <strong className={positive ? 'text-green' : 'text-red'}>{formatPrice(liveMarket.price)}</strong>
-            <span className={positive ? 'text-green' : 'text-red'}>{positive ? '+' : ''}{liveMarket.change.toFixed(2)}%</span>
+            <strong className={positive ? 'text-green' : 'text-red'}>{displayPrice !== undefined ? formatPrice(displayPrice) : '—'}</strong>
+            <span className={positive ? 'text-green' : 'text-red'}>{displayChange !== undefined ? `${positive ? '+' : ''}${displayChange.toFixed(2)}%` : 'Загрузка…'}</span>
           </div>
         </div>
         <div className="market-stats">
-          <div><span>24h High</span><b>{formatPrice(marketStats.high)}</b></div>
-          <div><span>24h Low</span><b>{formatPrice(marketStats.low)}</b></div>
-          <div><span>Объём 24h</span><b>{formatVolume(marketStats.volume)}</b></div>
-          <div><span>RSI ({settings.rsiPeriod})</span><b className={marketStats.rsi > 70 ? 'text-red' : marketStats.rsi < 30 ? 'text-green' : ''}>{marketStats.rsi.toFixed(1)}</b></div>
+          <div><span>24h High</span><b>{selectedTicker ? formatPrice(selectedTicker.high24h) : '—'}</b></div>
+          <div><span>24h Low</span><b>{selectedTicker ? formatPrice(selectedTicker.low24h) : '—'}</b></div>
+          <div><span>Объём 24h</span><b>{selectedTicker ? formatVolume(selectedTicker.quoteVolume24h) : '—'}</b></div>
+          <div><span>RSI ({chartRsiPeriod})</span><b className={(currentRsi ?? 50) > 70 ? 'text-red' : (currentRsi ?? 50) < 30 ? 'text-green' : ''}>{currentRsi !== null ? currentRsi.toFixed(1) : '—'}</b></div>
         </div>
         <div className="market-toolbar-right">
+          <label className="exchange-picker" title="Источник рыночных данных">
+            <i style={{ background: exchangeMeta.color, boxShadow: `0 0 8px ${exchangeMeta.color}55` }} />
+            <select value={exchange} onChange={(event) => setExchange(event.target.value as typeof exchange)} aria-label="Биржа">
+              {EXCHANGES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
           <div className="timeframe-switch" aria-label="Таймфрейм">
             {TIMEFRAMES.map((timeframe) => (
               <button
@@ -198,6 +222,7 @@ export default function TerminalPage() {
           </div>
         </div>
         <PriceChart
+          exchange={exchange}
           symbol={selectedSymbol}
           timeframe={selectedTimeframe}
           signal={chartSignal}
@@ -205,9 +230,9 @@ export default function TerminalPage() {
           onLivePrice={handleLivePrice}
         />
         <div className="chart-footer">
-          <span><i className="status-dot" />Поток котировок активен</span>
+          <span><i className={`status-dot ${marketStatus === 'error' ? 'error' : ''}`} />{marketStatus === 'error' ? 'Ошибка рыночных данных' : 'Поток котировок активен'}</span>
           <span>Свечей: 300</span>
-          <span>Демонстрационные данные</span>
+          <span>{exchangeMeta.name} Spot · Public API</span>
         </div>
       </section>
 
@@ -227,9 +252,9 @@ export default function TerminalPage() {
                 <p>Запустите сканер или выберите найденный сигнал — на графике появятся обе точки дивергенции и линии RSI.</p>
               </div>
               <div className="rsi-snapshot">
-                <div><span>Текущий RSI</span><strong className={marketStats.rsi > 70 ? 'text-red' : marketStats.rsi < 30 ? 'text-green' : ''}>{marketStats.rsi.toFixed(1)}</strong></div>
-                <div className="rsi-scale"><i style={{ left: `${Math.min(96, Math.max(3, marketStats.rsi))}%` }} /><span>30</span><span>70</span></div>
-                <small>{marketStats.rsi > 70 ? 'Зона перекупленности' : marketStats.rsi < 30 ? 'Зона перепроданности' : 'Нейтральная зона'}</small>
+                <div><span>Текущий RSI</span><strong className={(currentRsi ?? 50) > 70 ? 'text-red' : (currentRsi ?? 50) < 30 ? 'text-green' : ''}>{currentRsi !== null ? currentRsi.toFixed(1) : '—'}</strong></div>
+                <div className="rsi-scale"><i style={{ left: `${Math.min(96, Math.max(3, currentRsi ?? 50))}%` }} /><span>30</span><span>70</span></div>
+                <small>{currentRsi === null ? 'Загрузка данных биржи…' : currentRsi > 70 ? 'Зона перекупленности' : currentRsi < 30 ? 'Зона перепроданности' : 'Нейтральная зона'}</small>
               </div>
               <button className="secondary-button" onClick={() => navigate('/divergences')}><ScanSearch size={15} />Настроить поиск<ChevronRight size={15} /></button>
             </div>
@@ -239,11 +264,12 @@ export default function TerminalPage() {
         <section className="panel watchlist-panel">
           <div className="section-heading">
             <div><span className="panel-icon blue"><Activity size={17} /></span><div><h2>Обзор рынка</h2><p>Монеты из области сканирования</p></div></div>
-            <span className="live-label"><i />LIVE</span>
+            <span className={`live-label ${marketStatus === 'error' ? 'offline' : ''}`}><i />{marketStatus === 'online' ? exchangeMeta.name.toUpperCase() : marketStatus === 'loading' ? 'ЗАГРУЗКА' : 'OFFLINE'}</span>
           </div>
           <div className="watchlist">
             {COINS.slice(0, 7).map((item) => {
-              const change = getCoinChange(item.symbol, selectedTimeframe);
+              const ticker = tickers[item.symbol];
+              const change = ticker?.change24h ?? 0;
               return (
                 <button
                   key={item.symbol}
@@ -251,9 +277,9 @@ export default function TerminalPage() {
                   onClick={() => selectMarket(item.symbol)}
                 >
                   <CoinIcon base={item.base} color={item.color} size={29} />
-                  <span className="watch-coin"><b>{item.base}</b><small>{formatVolume(item.volume24h)}</small></span>
-                  <span className="watch-spark"><i style={{ height: `${8 + Math.abs(change) * 2}px`, background: change >= 0 ? '#27d9ae' : '#fb7185' }} /><i style={{ height: `${12 + Math.abs(change) * 1.4}px`, background: change >= 0 ? '#27d9ae' : '#fb7185' }} /><i style={{ height: `${7 + Math.abs(change) * 2.6}px`, background: change >= 0 ? '#27d9ae' : '#fb7185' }} /><i style={{ height: `${10 + Math.abs(change) * 1.8}px`, background: change >= 0 ? '#27d9ae' : '#fb7185' }} /></span>
-                  <span className="watch-price"><b>{formatPrice(item.price)}</b><small className={change >= 0 ? 'text-green' : 'text-red'}>{change >= 0 ? '+' : ''}{change.toFixed(2)}%</small></span>
+                  <span className="watch-coin"><b>{item.base}</b><small>{ticker ? formatVolume(ticker.quoteVolume24h) : '—'}</small></span>
+                  <span className={`watch-trend ${change >= 0 ? 'up' : 'down'}`}>{ticker ? (change >= 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />) : <Activity size={14} />}</span>
+                  <span className="watch-price"><b>{ticker ? formatPrice(ticker.lastPrice) : '—'}</b><small className={change >= 0 ? 'text-green' : 'text-red'}>{ticker ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : 'Загрузка'}</small></span>
                 </button>
               );
             })}
@@ -279,7 +305,7 @@ export default function TerminalPage() {
                   const signalCoin = getCoin(signal.symbol);
                   return (
                     <tr key={signal.id} onClick={() => { openSignal(signal); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-                      <td><div className="table-coin"><CoinIcon base={signalCoin.base} color={signalCoin.color} size={28} /><b>{signalCoin.base}<small>/USDT</small></b></div></td>
+                      <td><div className="table-coin"><CoinIcon base={signalCoin.base} color={signalCoin.color} size={28} /><b>{signalCoin.base}<small>/USDT</small><em className="table-exchange">{getExchangeMeta(signal.exchange).name}</em></b></div></td>
                       <td><SignalBadge signal={signal} compact /></td>
                       <td><span className="tf-badge">{signal.timeframe.toUpperCase()}</span></td>
                       <td><span className={signal.priceEnd >= signal.priceStart ? 'text-green' : 'text-red'}>{formatPrice(signal.priceStart)} → {formatPrice(signal.priceEnd)}</span></td>

@@ -1,4 +1,4 @@
-import type { Candle, Coin, Timeframe } from '../types';
+import type { Coin, Timeframe } from '../types';
 
 export const COINS: Coin[] = [
   { symbol: 'BTCUSDT', base: 'BTC', name: 'Bitcoin', price: 97420, volume24h: 28_400_000_000, volatility: 0.0018, color: '#f7931a' },
@@ -28,121 +28,10 @@ const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   '1d': 86_400,
 };
 
-const SETUPS: Record<string, Partial<Record<Timeframe, 'bullish' | 'bearish'>>> = {
-  BTCUSDT: { '4h': 'bearish', '1d': 'bearish' },
-  ETHUSDT: { '1h': 'bullish', '4h': 'bullish' },
-  SOLUSDT: { '15m': 'bearish', '1h': 'bearish' },
-  BNBUSDT: { '1h': 'bearish' },
-  XRPUSDT: { '15m': 'bullish', '4h': 'bullish' },
-  DOGEUSDT: { '1h': 'bullish' },
-  ADAUSDT: { '4h': 'bearish', '1h': 'bearish' },
-  AVAXUSDT: { '1h': 'bullish' },
-  LINKUSDT: { '15m': 'bearish' },
-  DOTUSDT: { '4h': 'bullish' },
-  LTCUSDT: { '1h': 'bearish' },
-  NEARUSDT: { '15m': 'bullish' },
-  ARBUSDT: { '1h': 'bullish' },
-  OPUSDT: { '4h': 'bearish' },
-  SUIUSDT: { '15m': 'bullish', '1h': 'bullish' },
-  APTUSDT: { '4h': 'bearish' },
-};
-
-function hashSeed(value: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-function mulberry32(seed: number): () => number {
-  return function random() {
-    let t = (seed += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const candleCache = new Map<string, Candle[]>();
-
 export function getCoin(symbol: string): Coin {
   return COINS.find((coin) => coin.symbol === symbol) || COINS[0];
 }
 
-export function generateCandles(symbol: string, timeframe: Timeframe): Candle[] {
-  const key = `${symbol}-${timeframe}`;
-  const cached = candleCache.get(key);
-  if (cached) return cached.map((candle) => ({ ...candle }));
-
-  const coin = COINS.find((item) => item.symbol === symbol) || COINS[0];
-  const random = mulberry32(hashSeed(key));
-  const count = 300;
-  const setup = SETUPS[symbol]?.[timeframe];
-  const returns: number[] = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const cycle = Math.sin(i / 21) * coin.volatility * 0.16;
-    returns.push((random() - 0.495) * coin.volatility * 2 + cycle);
-  }
-
-  if (setup === 'bearish') {
-    for (let i = 218; i < 236; i += 1) returns[i] = 0.0042 + (random() - 0.5) * 0.0008;
-    for (let i = 236; i < 248; i += 1) returns[i] = -0.0031 + (random() - 0.5) * 0.0007;
-    for (let i = 248; i < 271; i += 1) returns[i] = 0.00215 + (random() - 0.5) * 0.00045;
-    for (let i = 271; i < 285; i += 1) returns[i] = -0.0033 + (random() - 0.5) * 0.0007;
-    for (let i = 285; i < count; i += 1) returns[i] = -0.0005 + (random() - 0.5) * 0.0014;
-  } else if (setup === 'bullish') {
-    for (let i = 218; i < 236; i += 1) returns[i] = -0.0042 + (random() - 0.5) * 0.0008;
-    for (let i = 236; i < 248; i += 1) returns[i] = 0.0031 + (random() - 0.5) * 0.0007;
-    for (let i = 248; i < 271; i += 1) returns[i] = -0.00215 + (random() - 0.5) * 0.00045;
-    for (let i = 271; i < 285; i += 1) returns[i] = 0.0034 + (random() - 0.5) * 0.0007;
-    for (let i = 285; i < count; i += 1) returns[i] = 0.0005 + (random() - 0.5) * 0.0014;
-  }
-
-  const closes: number[] = [];
-  let price = coin.price * 0.91;
-  for (let i = 0; i < count; i += 1) {
-    price *= Math.exp(returns[i]);
-    closes.push(price);
-  }
-
-  const scale = coin.price / closes[closes.length - 1];
-  const step = TIMEFRAME_SECONDS[timeframe];
-  const currentBucket = Math.floor(Date.now() / 1000 / step) * step;
-  const startTime = currentBucket - (count - 1) * step;
-  const candles: Candle[] = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const close = closes[i] * scale;
-    const open = i === 0 ? close * (1 - returns[i]) : closes[i - 1] * scale;
-    const spread = Math.max(Math.abs(close - open), close * coin.volatility * 0.32);
-    const high = Math.max(open, close) + spread * (0.3 + random() * 0.75);
-    const low = Math.max(0.000001, Math.min(open, close) - spread * (0.3 + random() * 0.75));
-    const baseVolume = coin.volume24h / 24 / (3600 / step);
-    const volume = baseVolume * (0.55 + random() * 1.1) * (1 + Math.abs(returns[i]) / coin.volatility);
-    candles.push({
-      time: startTime + i * step,
-      open,
-      high,
-      low,
-      close,
-      volume,
-    });
-  }
-
-  candleCache.set(key, candles);
-  return candles.map((candle) => ({ ...candle }));
-}
-
 export function getTimeframeSeconds(timeframe: Timeframe): number {
   return TIMEFRAME_SECONDS[timeframe];
-}
-
-export function getCoinChange(symbol: string, timeframe: Timeframe): number {
-  const candles = generateCandles(symbol, timeframe);
-  const last = candles[candles.length - 1].close;
-  const reference = candles[Math.max(0, candles.length - 25)].close;
-  return ((last - reference) / reference) * 100;
 }

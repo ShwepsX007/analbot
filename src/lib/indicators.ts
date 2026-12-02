@@ -1,4 +1,4 @@
-import type { Candle, Coin, DivergenceSignal, DivergenceType, ScanSettings, Timeframe } from '../types';
+import type { Candle, Coin, DivergenceSignal, DivergenceType, ExchangeId, ScanSettings, Timeframe } from '../types';
 
 export function calculateRSI(candles: Candle[], period: number): (number | null)[] {
   const result: (number | null)[] = Array(candles.length).fill(null);
@@ -58,7 +58,9 @@ function findPivots(
 }
 
 function buildSignal(
+  exchange: ExchangeId,
   coin: Coin,
+  volume24h: number,
   timeframe: Timeframe,
   type: DivergenceType,
   first: Pivot,
@@ -75,7 +77,8 @@ function buildSignal(
   const confidence = Math.min(97, Math.round(53 + rsiDistance * 1.5 + Math.min(volumeRatio, 1.8) * 8 + (kind === 'regular' ? 5 : 1)));
 
   return {
-    id: `${coin.symbol}-${timeframe}-${type}-${candles[second.index].time}`,
+    id: `${exchange}-${coin.symbol}-${timeframe}-${type}-${candles[second.index].time}`,
+    exchange,
     symbol: coin.symbol,
     timeframe,
     type,
@@ -88,14 +91,16 @@ function buildSignal(
     rsiStart: first.rsi,
     rsiEnd: second.rsi,
     confidence,
-    volume24h: coin.volume24h,
+    volume24h,
     rsiPeriod,
     detectedAt: Date.now(),
   };
 }
 
 export function detectDivergences(
+  exchange: ExchangeId,
   coin: Coin,
+  volume24h: number,
   timeframe: Timeframe,
   candles: Candle[],
   settings: ScanSettings,
@@ -126,7 +131,7 @@ export function detectDivergences(
         if (settings.hidden && priceChange > minPriceChange && rsiChange < -2) typeFound = 'hidden_bullish';
       }
 
-      if (typeFound) signals.push(buildSignal(coin, timeframe, typeFound, first, second, candles, settings.rsiPeriod));
+      if (typeFound) signals.push(buildSignal(exchange, coin, volume24h, timeframe, typeFound, first, second, candles, settings.rsiPeriod));
     }
   };
 

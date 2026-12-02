@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Activity, CandlestickChart, Waves } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useTerminal } from '../context/TerminalContext';
+import { getExchangeMeta } from '../data/exchanges';
 
 export default function Header() {
-  const { hasUnseenSignals, signals, isScanning, markSignalsSeen } = useTerminal();
+  const { exchange, marketStatus, hasUnseenSignals, signals, isScanning, markSignalsSeen } = useTerminal();
   const [clock, setClock] = useState(() => new Date());
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export default function Header() {
       </nav>
 
       <div className="header-status">
-        <span className="feed-status"><i />DEMO FEED</span>
+        <span className={`feed-status ${marketStatus}`}><i />{marketStatus === 'online' ? `${getExchangeMeta(exchange).name.toUpperCase()} · LIVE` : marketStatus === 'loading' ? 'ПОДКЛЮЧЕНИЕ…' : 'НЕТ СОЕДИНЕНИЯ'}</span>
         <span className="header-clock">{clock.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} <i>UTC{clock.getTimezoneOffset() <= 0 ? '+' : '−'}{Math.abs(clock.getTimezoneOffset() / 60)}</i></span>
       </div>
     </header>
