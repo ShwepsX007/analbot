@@ -103,7 +103,7 @@ function divergenceScanActive(settings: ScanSettings): boolean {
 
 /** The formation scanner runs while at least one pattern is enabled with at least one timeframe. */
 function formationScanActive(settings: FormationSettings): boolean {
-  return (settings.lowSweep || settings.highSweep) && settings.timeframes.length > 0;
+  return (settings.lowSweep || settings.highSweep || settings.imbalance50) && settings.timeframes.length > 0;
 }
 
 /**
@@ -121,6 +121,7 @@ function settingsSignature(settings: ScanSettings, formation: FormationSettings)
     formation.timeframes,
     formation.lowSweep,
     formation.highSweep,
+    formation.imbalance50,
   ]);
 }
 

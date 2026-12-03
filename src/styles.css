@@ -745,3 +745,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .sweep-wick-beyond.bear { stroke: #fb7185; stroke-width: 2.6; vector-effect: non-scaling-stroke; }
 .sweep-body.up { fill: rgba(39,217,174,.85); stroke: #27d9ae; stroke-width: 1; }
 .sweep-body.down { fill: rgba(240,91,108,.75); stroke: #f05b6c; stroke-width: 1; }
+
+/* Imbalance 50% formation */
+.type-preview.imbalance i { width: 32px; height: 2px; left: 4px; transform: none; border-radius: 2px; }
+.type-preview.imbalance i:first-child { top: 4px; background: #77879b; }
+.type-preview.imbalance i:nth-child(2) { top: 10px; background: #a78bfa; height: 3px; }
+.type-preview.imbalance i:last-child { top: 17px; background: #77879b; }
+.leg-bound-line { stroke: rgba(148,163,184,.3); stroke-width: 1; stroke-dasharray: 3 4; }
+.imbalance-zone.bull { fill: rgba(39,217,174,.13); stroke: rgba(39,217,174,.4); stroke-width: 1; }
+.imbalance-zone.bear { fill: rgba(251,113,133,.13); stroke: rgba(251,113,133,.4); stroke-width: 1; }
+.fib-50-line.bull { stroke: #a78bfa; stroke-width: 1.6; stroke-dasharray: 5 3; }
+.fib-50-line.bear { stroke: #a78bfa; stroke-width: 1.6; stroke-dasharray: 5 3; }

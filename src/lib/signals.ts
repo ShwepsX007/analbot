@@ -47,7 +47,11 @@ export function divergenceVisible(signal: DivergenceSignal, settings: ScanSettin
 /** Same as `divergenceVisible`, for candle formations. */
 export function formationVisible(formation: FormationSignal, settings: FormationSettings, now: number = Date.now()): boolean {
   if (!settings.timeframes.includes(formation.timeframe)) return false;
-  if (formation.pattern === 'low_sweep' ? !settings.lowSweep : !settings.highSweep) return false;
+  if (formation.pattern === 'imbalance_50') {
+    if (!settings.imbalance50) return false;
+  } else if (formation.pattern === 'low_sweep' ? !settings.lowSweep : !settings.highSweep) {
+    return false;
+  }
   if (formation.volume24h < settings.minVolume) return false;
   return isFreshSignal(formation.candleTime, formation.timeframe, settings.maxSignalAgeBars, now);
 }

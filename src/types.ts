@@ -86,7 +86,7 @@ export const DEFAULT_SCAN_SETTINGS: ScanSettings = {
 };
 
 /** Candle formation patterns the scanner knows about. */
-export type FormationPattern = 'low_sweep' | 'high_sweep';
+export type FormationPattern = 'low_sweep' | 'high_sweep' | 'imbalance_50';
 
 /**
  * A candle swept a previous extreme (the wick pierced the level) but closed
@@ -101,19 +101,28 @@ export interface FormationSignal {
   timeframe: Timeframe;
   pattern: FormationPattern;
   direction: Direction;
-  /** Open time of the pattern candle that swept the level. */
+  /** Open time of the pattern candle that swept the level (or the signal candle for imbalances). */
   candleTime: number;
-  /** Open time of the candle that printed the swept low. */
+  /** Open time of the candle that printed the swept extreme (or the impulse candle for imbalances). */
   levelTime: number;
-  /** The swept level: the previous low. */
+  /** The swept level; for imbalances — the 50% Fibonacci level of the move. */
   level: number;
   /** Pattern candle OHLC. */
   open: number;
   high: number;
   low: number;
   close: number;
-  /** Wick depth below the level, in percent. */
+  /** Wick depth beyond the level, in percent; for imbalances — the gap size in percent. */
   sweepDepthPct: number;
+  /** Imbalance only: the gap zone between the wicks of the previous and next candles. */
+  zoneLow?: number;
+  zoneHigh?: number;
+  /** Imbalance only: the 50% Fibonacci level of the move (equals `level`). */
+  fibLevel?: number;
+  /** Imbalance only: swing low of the move. */
+  legLow?: number;
+  /** Imbalance only: swing high of the move. */
+  legHigh?: number;
   /** ATR at detection, price units — the scale of a "meaningful" wick. */
   atr: number;
   /** Closed bars between the pattern candle and the latest closed candle. */
@@ -133,6 +142,10 @@ export interface FormationSettings {
   lowSweep: boolean;
   /** Sweep of the previous high (bearish). */
   highSweep: boolean;
+  /** Unfilled imbalance sitting in the 50% Fibonacci zone of the last move. */
+  imbalance50: boolean;
+  /** How many recent closed bars the imbalance search window covers. */
+  imbalanceLookback: number;
 }
 
 export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
@@ -141,6 +154,8 @@ export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
   maxSignalAgeBars: 5,
   lowSweep: true,
   highSweep: true,
+  imbalance50: true,
+  imbalanceLookback: 40,
 };
 
 export function formationPatternLabel(pattern: FormationPattern): string {
@@ -149,6 +164,8 @@ export function formationPatternLabel(pattern: FormationPattern): string {
       return 'Свек прошлого лоя';
     case 'high_sweep':
       return 'Свек прошлого хая';
+    case 'imbalance_50':
+      return 'Имбаланс 50%';
   }
 }
 

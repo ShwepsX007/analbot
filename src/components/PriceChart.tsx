@@ -265,30 +265,55 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       const bullish = formation.direction === 'bullish';
       const formationColor = bullish ? '#27d9ae' : '#fb7185';
       const lowSweep = formation.pattern === 'low_sweep';
-      candleSeries.createPriceLine({
-        price: formation.level,
-        color: formationColor,
-        lineWidth: 2,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: lowSweep ? 'ЛОУ' : 'ХАЙ',
-      });
+      const imbalance = formation.pattern === 'imbalance_50';
+
+      if (imbalance) {
+        // The 50% Fibonacci level of the move plus the two borders of the gap.
+        candleSeries.createPriceLine({
+          price: formation.level,
+          color: formationColor,
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: 'FIB 50%',
+        });
+        const zoneColor = bullish ? 'rgba(39, 217, 174, 0.5)' : 'rgba(251, 113, 133, 0.5)';
+        if (formation.zoneLow !== undefined) {
+          candleSeries.createPriceLine({ price: formation.zoneLow, color: zoneColor, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'ИМБ' });
+        }
+        if (formation.zoneHigh !== undefined) {
+          candleSeries.createPriceLine({ price: formation.zoneHigh, color: zoneColor, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'ИМБ' });
+        }
+      } else {
+        candleSeries.createPriceLine({
+          price: formation.level,
+          color: formationColor,
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: lowSweep ? 'ЛОУ' : 'ХАЙ',
+        });
+      }
 
       const formationMarkers: SeriesMarker<Time>[] = [
         {
           time: toTime(formation.levelTime),
-          position: lowSweep ? 'belowBar' : 'aboveBar',
+          position: imbalance
+            ? (bullish ? 'belowBar' : 'aboveBar')
+            : lowSweep ? 'belowBar' : 'aboveBar',
           color: bullish ? 'rgba(39, 217, 174, 0.55)' : 'rgba(251, 113, 133, 0.55)',
           shape: 'circle',
-          text: lowSweep ? 'прошлый лоу' : 'прошлый хай',
+          text: imbalance ? 'импульс' : lowSweep ? 'прошлый лоу' : 'прошлый хай',
           size: 1,
         },
         {
           time: toTime(formation.candleTime),
-          position: lowSweep ? 'belowBar' : 'aboveBar',
+          position: imbalance
+            ? (bullish ? 'belowBar' : 'aboveBar')
+            : lowSweep ? 'belowBar' : 'aboveBar',
           color: formationColor,
-          shape: lowSweep ? 'arrowUp' : 'arrowDown',
-          text: lowSweep ? 'Свек лоя' : 'Свек хая',
+          shape: imbalance ? (bullish ? 'arrowUp' : 'arrowDown') : lowSweep ? 'arrowUp' : 'arrowDown',
+          text: imbalance ? 'Имбаланс 50%' : lowSweep ? 'Свек лоя' : 'Свек хая',
           size: 1.5,
         },
       ];
