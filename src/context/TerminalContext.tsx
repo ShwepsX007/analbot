@@ -1,33 +1,37 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { COINS } from '../data/market';
-import { fetchCandles, fetchTickers } from '../data/exchanges/marketData';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { getExchange } from '../data/exchanges';
+import { describeError, fetchKlinesCached } from '../data/exchanges/client';
 import { detectDivergences } from '../lib/indicators';
 import {
   DEFAULT_SCAN_SETTINGS,
+  type Coin,
   type DivergenceSignal,
-  type ExchangeId,
-  type MarketTicker,
   type ScanSettings,
   type Timeframe,
 } from '../types';
-
-type MarketStatus = 'loading' | 'online' | 'error';
+import { useMarketData } from './MarketDataContext';
 
 interface TerminalContextValue {
-  exchange: ExchangeId;
-  setExchange: (exchange: ExchangeId) => void;
-  tickers: Record<string, MarketTicker>;
-  marketStatus: MarketStatus;
-  marketError: string | null;
-  refreshTickers: (force?: boolean) => void;
   settings: ScanSettings;
   updateSettings: (patch: Partial<ScanSettings>) => void;
   signals: DivergenceSignal[];
   isScanning: boolean;
   progress: number;
   scanMessage: string;
+  scanError: string | null;
   scannedCount: number;
   totalChecks: number;
+  pass: number;
+  eligibleCoins: Coin[];
   hasUnseenSignals: boolean;
   startScan: () => void;
   stopScan: () => void;
@@ -42,79 +46,73 @@ interface TerminalContextValue {
 }
 
 const TerminalContext = createContext<TerminalContextValue | null>(null);
-const MARKET_SYMBOLS = COINS.map((coin) => coin.symbol);
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+/** Small pause between REST calls so a long background pass stays polite. */
+const REQUEST_GAP_MS = 70;
+/** Pause between full passes over the whole exchange. */
+const PASS_PAUSE_MS = 4000;
+const MAX_SIGNALS = 300;
+
+function mergeSignals(current: DivergenceSignal[], found: DivergenceSignal[]): DivergenceSignal[] {
+  const byId = new Map(current.map((signal) => [signal.id, signal]));
+  for (const signal of found) {
+    const existing = byId.get(signal.id);
+    if (!existing || signal.score > existing.score) byId.set(signal.id, signal);
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.score - a.score || b.endTime - a.endTime)
+    .slice(0, MAX_SIGNALS);
+}
 
 export function TerminalProvider({ children }: { children: ReactNode }) {
-  const [exchange, setExchangeState] = useState<ExchangeId>('binance');
-  const [tickers, setTickers] = useState<Record<string, MarketTicker>>({});
-  const [marketStatus, setMarketStatus] = useState<MarketStatus>('loading');
-  const [marketError, setMarketError] = useState<string | null>(null);
+  const { exchange, tickers, symbol, timeframe, selectMarket: selectMarketData, universe } = useMarketData();
+
   const [settings, setSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
   const [signals, setSignals] = useState<DivergenceSignal[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [scanMessage, setScanMessage] = useState('Сканер готов к работе');
+  const [scanError, setScanError] = useState<string | null>(null);
   const [scannedCount, setScannedCount] = useState(0);
+  const [scanTotal, setScanTotal] = useState(0);
+  const [pass, setPass] = useState(1);
   const [hasUnseenSignals, setHasUnseenSignals] = useState(false);
   const [selectedSignal, setSelectedSignal] = useState<DivergenceSignal | null>(null);
-  const [selectedSymbol, setSelectedSymbol] = useState('BTCUSDT');
-  const [selectedTimeframe, setSelectedTimeframe] = useState<Timeframe>('1h');
   const sessionRef = useRef(0);
-  const tickerRequestRef = useRef(0);
-  const tickersRef = useRef<Record<string, MarketTicker>>({});
+  const settingsRef = useRef(settings);
+  const tickersRef = useRef(tickers);
+  const eligibleRef = useRef<Coin[]>([]);
 
-  const refreshTickers = useCallback((force = false) => {
-    const request = tickerRequestRef.current + 1;
-    tickerRequestRef.current = request;
-    if (Object.keys(tickersRef.current).length === 0) setMarketStatus('loading');
-
-    fetchTickers(exchange, MARKET_SYMBOLS, force)
-      .then((items) => {
-        if (tickerRequestRef.current !== request) return;
-        const next = Object.fromEntries(items.map((ticker) => [ticker.symbol, ticker]));
-        tickersRef.current = next;
-        setTickers(next);
-        setMarketStatus('online');
-        setMarketError(null);
-      })
-      .catch((error) => {
-        if (tickerRequestRef.current !== request) return;
-        setMarketStatus(Object.keys(tickersRef.current).length > 0 ? 'online' : 'error');
-        setMarketError(error instanceof Error ? error.message : 'Не удалось получить рыночные данные');
-      });
-  }, [exchange]);
+  const eligibleCoins = useMemo(
+    () => universe.filter((coin) => (tickers[coin.base]?.volume24h ?? 0) >= settings.minVolume),
+    [universe, tickers, settings.minVolume],
+  );
 
   useEffect(() => {
-    refreshTickers(true);
-    const timer = window.setInterval(() => refreshTickers(false), 15_000);
-    return () => {
-      tickerRequestRef.current += 1;
-      window.clearInterval(timer);
-    };
-  }, [refreshTickers]);
+    settingsRef.current = settings;
+  }, [settings]);
 
-  const setExchange = useCallback((nextExchange: ExchangeId) => {
-    if (nextExchange === exchange) return;
+  useEffect(() => {
+    tickersRef.current = tickers;
+  }, [tickers]);
+
+  useEffect(() => {
+    eligibleRef.current = eligibleCoins;
+  }, [eligibleCoins]);
+
+  // Switching the exchange invalidates every signal found on the previous one.
+  useEffect(() => {
     sessionRef.current += 1;
-    tickerRequestRef.current += 1;
-    tickersRef.current = {};
-    setTickers({});
-    setMarketStatus('loading');
-    setMarketError(null);
-    setSignals([]);
     setIsScanning(false);
-    setProgress(0);
-    setScannedCount(0);
-    setScanMessage('Сканер готов к работе');
+    setSignals([]);
     setHasUnseenSignals(false);
     setSelectedSignal(null);
-    setExchangeState(nextExchange);
+    setProgress(0);
+    setScannedCount(0);
+    setPass(1);
+    setScanError(null);
+    setScanMessage('Сканер готов к работе');
   }, [exchange]);
-
-  const totalChecks = useMemo(
-    () => COINS.filter((coin) => (tickers[coin.symbol]?.quoteVolume24h ?? -1) >= settings.minVolume).length * settings.timeframes.length,
-    [settings.minVolume, settings.timeframes, tickers],
-  );
 
   const updateSettings = useCallback((patch: Partial<ScanSettings>) => {
     setSettings((current) => ({ ...current, ...patch }));
@@ -126,161 +124,173 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     setScanMessage('Сканирование остановлено');
   }, []);
 
-  const startScan = useCallback(async () => {
-    if (settings.timeframes.length === 0 || (!settings.regular && !settings.hidden)) return;
+  const clearSignals = useCallback(() => {
+    setSignals([]);
+    setHasUnseenSignals(false);
+    setSelectedSignal(null);
+    setProgress(0);
+    setScannedCount(0);
+    setScanError(null);
+    setScanMessage('Сканер готов к работе');
+  }, []);
 
-    const scanExchange = exchange;
+  /**
+   * Continuous background scan: walks every eligible contract of the exchange,
+   * then starts the next pass until the user presses "Остановить".
+   */
+  const startScan = useCallback(() => {
+    if (settings.timeframes.length === 0 || (!settings.regular && !settings.hidden)) return;
+    if (eligibleCoins.length === 0) {
+      setScanError('Нет контрактов для сканирования — дождитесь загрузки списка биржи.');
+      return;
+    }
+
     const session = sessionRef.current + 1;
     sessionRef.current = session;
     setIsScanning(true);
+    setScanError(null);
     setProgress(0);
     setScannedCount(0);
-    setSignals([]);
     setHasUnseenSignals(false);
-    setScanMessage('Загрузка объёмов торгов…');
 
-    try {
-      const tickerList = await fetchTickers(scanExchange, MARKET_SYMBOLS, true);
-      if (sessionRef.current !== session) return;
-      const tickerMap = new Map(tickerList.map((ticker) => [ticker.symbol, ticker]));
-      const coins = COINS.filter((coin) => (tickerMap.get(coin.symbol)?.quoteVolume24h ?? 0) >= settings.minVolume);
+    let passNumber = 1;
+    setPass(1);
 
-      if (coins.length === 0) {
-        setIsScanning(false);
-        setScanMessage('Нет монет с заданным объёмом торгов');
-        return;
-      }
+    const run = async () => {
+      while (sessionRef.current === session) {
+        const currentSettings = settingsRef.current;
+        const coins = eligibleRef.current;
+        const tasks = coins.flatMap((coin) =>
+          currentSettings.timeframes.map((scanTimeframe) => ({ coin, timeframe: scanTimeframe })),
+        );
+        if (tasks.length === 0) {
+          setIsScanning(false);
+          setScanMessage('Нет контрактов для сканирования');
+          return;
+        }
 
-      const tasks = coins.flatMap((coin) => settings.timeframes.map((timeframe) => ({ coin, timeframe })));
-      let cursor = 0;
-      let completed = 0;
-      let foundCount = 0;
-      let failed = 0;
+        setPass(passNumber);
+        setScanTotal(tasks.length);
+        setScannedCount(0);
+        setProgress(0);
 
-      const worker = async () => {
-        while (true) {
-          const index = cursor;
-          cursor += 1;
-          if (index >= tasks.length || sessionRef.current !== session) return;
-          const task = tasks[index];
-          setScanMessage(`${task.coin.base}/USDT · ${task.timeframe.toUpperCase()}`);
+        let completed = 0;
+        let foundCount = 0;
+        let failed = 0;
+        const exchangeLabel = getExchange(exchange).label;
 
+        for (const task of tasks) {
+          if (sessionRef.current !== session) return;
+          setScanMessage(`Проход ${passNumber} · ${task.coin.base}/USDT · ${task.timeframe.toUpperCase()} · ${exchangeLabel}`);
+          await wait(REQUEST_GAP_MS);
+          if (sessionRef.current !== session) return;
+
+          let candles = null;
           try {
-            const candles = await fetchCandles(scanExchange, task.coin.symbol, task.timeframe, 300);
-            if (sessionRef.current !== session) return;
-            const ticker = tickerMap.get(task.coin.symbol);
-            const found = detectDivergences(
-              scanExchange,
-              task.coin,
-              ticker?.quoteVolume24h ?? 0,
-              task.timeframe,
-              candles,
-              settings,
-            );
+            candles = await fetchKlinesCached(exchange, task.coin.base, task.timeframe, { ttlMs: 45_000 });
+          } catch (error) {
+            failed += 1;
+            if (failed === tasks.length) setScanError(describeError(error));
+          }
+          if (sessionRef.current !== session) return;
+
+          if (candles) {
+            const volume24h = tickersRef.current[task.coin.base]?.volume24h ?? 0;
+            const found = detectDivergences(task.coin, task.timeframe, candles, currentSettings, exchange, volume24h);
             if (found.length > 0) {
               foundCount += found.length;
-              setSignals((current) => [...found, ...current].sort((a, b) => b.confidence - a.confidence));
+              setSignals((current) => mergeSignals(current, found));
               setHasUnseenSignals(true);
             }
-          } catch {
-            failed += 1;
           }
 
           completed += 1;
           setScannedCount(completed);
           setProgress(Math.round((completed / tasks.length) * 100));
         }
-      };
 
-      await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, () => worker()));
-      if (sessionRef.current !== session) return;
-      setIsScanning(false);
-      setScanMessage(
-        `Готово · сигналов: ${foundCount}${failed > 0 ? ` · ошибок: ${failed}` : ''}`,
-      );
-    } catch (error) {
-      if (sessionRef.current !== session) return;
-      setIsScanning(false);
-      setScanMessage(`Ошибка данных: ${error instanceof Error ? error.message : 'биржа недоступна'}`);
-    }
-  }, [exchange, settings]);
+        if (sessionRef.current !== session) return;
+        setScanMessage(
+          failed === tasks.length
+            ? `Проход ${passNumber} · данные биржи недоступны`
+            : `Проход ${passNumber} завершён · сигналов: ${foundCount}`,
+        );
+        passNumber += 1;
+        await wait(PASS_PAUSE_MS);
+      }
+    };
 
-  const clearSignals = useCallback(() => {
-    setSignals([]);
-    setHasUnseenSignals(false);
-    setProgress(0);
-    setScannedCount(0);
-    setScanMessage('Сканер готов к работе');
-  }, []);
+    void run();
+  }, [settings, eligibleCoins.length, exchange]);
 
   const markSignalsSeen = useCallback(() => setHasUnseenSignals(false), []);
 
-  const selectMarket = useCallback((symbol: string, timeframe?: Timeframe) => {
-    setSelectedSymbol(symbol);
-    if (timeframe) setSelectedTimeframe(timeframe);
-    setSelectedSignal(null);
-  }, []);
+  const selectMarket = useCallback(
+    (nextSymbol: string, nextTimeframe?: Timeframe) => {
+      selectMarketData(nextSymbol, nextTimeframe);
+      setSelectedSignal(null);
+    },
+    [selectMarketData],
+  );
 
-  const openSignal = useCallback((signal: DivergenceSignal) => {
-    setSelectedSignal(signal);
-    setSelectedSymbol(signal.symbol);
-    setSelectedTimeframe(signal.timeframe);
-    setHasUnseenSignals(false);
-  }, []);
+  const openSignal = useCallback(
+    (signal: DivergenceSignal) => {
+      selectMarketData(signal.symbol, signal.timeframe);
+      setSelectedSignal(signal);
+      setHasUnseenSignals(false);
+    },
+    [selectMarketData],
+  );
 
   const clearSelectedSignal = useCallback(() => setSelectedSignal(null), []);
 
+  const totalChecks = isScanning ? scanTotal : eligibleCoins.length * settings.timeframes.length;
+
   const value = useMemo(
     () => ({
-      exchange,
-      setExchange,
-      tickers,
-      marketStatus,
-      marketError,
-      refreshTickers,
       settings,
       updateSettings,
       signals,
       isScanning,
       progress,
       scanMessage,
+      scanError,
       scannedCount,
       totalChecks,
+      pass,
+      eligibleCoins,
       hasUnseenSignals,
       startScan,
       stopScan,
       clearSignals,
       markSignalsSeen,
       selectedSignal,
-      selectedSymbol,
-      selectedTimeframe,
+      selectedSymbol: symbol,
+      selectedTimeframe: timeframe,
       selectMarket,
       openSignal,
       clearSelectedSignal,
     }),
     [
-      exchange,
-      setExchange,
-      tickers,
-      marketStatus,
-      marketError,
-      refreshTickers,
       settings,
       updateSettings,
       signals,
       isScanning,
       progress,
       scanMessage,
+      scanError,
       scannedCount,
       totalChecks,
+      pass,
+      eligibleCoins,
       hasUnseenSignals,
       startScan,
       stopScan,
       clearSignals,
       markSignalsSeen,
       selectedSignal,
-      selectedSymbol,
-      selectedTimeframe,
+      symbol,
+      timeframe,
       selectMarket,
       openSignal,
       clearSelectedSignal,
@@ -295,3 +305,5 @@ export function useTerminal(): TerminalContextValue {
   if (!context) throw new Error('useTerminal must be used inside TerminalProvider');
   return context;
 }
+
+export { wait };

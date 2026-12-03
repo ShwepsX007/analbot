@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Activity, CandlestickChart, Waves } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import ExchangeSwitcher from './ExchangeSwitcher';
+import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
-import { getExchangeMeta } from '../data/exchanges';
 
 export default function Header() {
-  const { exchange, marketStatus, hasUnseenSignals, signals, isScanning, markSignalsSeen } = useTerminal();
+  const { hasUnseenSignals, signals, isScanning, markSignalsSeen } = useTerminal();
+  const { exchangeLabel, streamStatus, candleStatus, tickerStatus, retry } = useMarketData();
   const [clock, setClock] = useState(() => new Date());
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const offline = candleStatus === 'error' && tickerStatus === 'error';
+  const feedState = offline ? 'offline' : streamStatus === 'live' ? 'live' : 'rest';
+  const feedLabel = offline ? 'OFFLINE' : streamStatus === 'live' ? 'LIVE' : 'REST';
 
   return (
     <header className="app-header">
@@ -45,7 +51,16 @@ export default function Header() {
       </nav>
 
       <div className="header-status">
-        <span className={`feed-status ${marketStatus}`}><i />{marketStatus === 'online' ? `${getExchangeMeta(exchange).name.toUpperCase()} · LIVE` : marketStatus === 'loading' ? 'ПОДКЛЮЧЕНИЕ…' : 'НЕТ СОЕДИНЕНИЯ'}</span>
+        <ExchangeSwitcher variant="compact" />
+        <button
+          type="button"
+          className={`feed-status ${feedState}`}
+          onClick={offline ? retry : undefined}
+          title={offline ? `${exchangeLabel}: нет связи. Нажмите, чтобы повторить запрос` : `${exchangeLabel} · ${feedLabel}`}
+        >
+          <i />
+          {exchangeLabel.toUpperCase()} · {feedLabel}
+        </button>
         <span className="header-clock">{clock.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} <i>UTC{clock.getTimezoneOffset() <= 0 ? '+' : '−'}{Math.abs(clock.getTimezoneOffset() / 60)}</i></span>
       </div>
     </header>

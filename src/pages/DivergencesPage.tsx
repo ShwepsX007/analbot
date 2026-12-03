@@ -25,10 +25,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import SignalBadge, { CoinIcon, ConfidenceMeter } from '../components/SignalBadge';
+import DataErrorPanel from '../components/DataErrorPanel';
+import ExchangeBadge from '../components/ExchangeBadge';
+import ExchangeSwitcher from '../components/ExchangeSwitcher';
+import SignalBadge, { CoinIcon, ScoreMeter } from '../components/SignalBadge';
+import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
-import { EXCHANGES, getExchangeMeta } from '../data/exchanges';
-import { COINS, getCoin } from '../data/market';
+import { getCoin } from '../data/coins';
 import {
   TIMEFRAMES,
   divergenceLabel,
@@ -54,9 +57,13 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
       <div className="signal-result-top">
         <div className="signal-result-coin">
           <CoinIcon base={coin.base} color={coin.color} size={34} />
-          <div><b>{coin.base}<small>/USDT</small></b><span>{getExchangeMeta(signal.exchange).name} · {coin.name}</span></div>
+          <div><b>{coin.base}<small>/USDT</small></b><span>{coin.name}</span></div>
         </div>
-        <div className="signal-result-meta"><span className="tf-badge">{signal.timeframe.toUpperCase()}</span><small>{timeAgo(signal.detectedAt)}</small></div>
+        <div className="signal-result-meta">
+          <ExchangeBadge id={signal.exchange} />
+          <span className="tf-badge">{signal.timeframe.toUpperCase()}</span>
+          <small>{timeAgo(signal.detectedAt)}</small>
+        </div>
       </div>
       <div className="signal-result-type">
         <SignalBadge signal={signal} />
@@ -90,7 +97,7 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
         </div>
       </div>
       <div className="signal-result-footer">
-        <div><span>Сила сигнала</span><ConfidenceMeter value={signal.confidence} /></div>
+        <div><span>Оценка сигнала</span><ScoreMeter value={signal.score} /></div>
         <button className="open-chart-button" onClick={(event) => { event.stopPropagation(); onOpen(); }}><Crosshair size={14} />На график</button>
       </div>
     </article>
@@ -100,31 +107,28 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
 export default function DivergencesPage() {
   const navigate = useNavigate();
   const {
-    exchange,
-    setExchange,
-    tickers,
-    marketStatus,
     settings,
     updateSettings,
     signals,
     isScanning,
     progress,
     scanMessage,
+    scanError,
     scannedCount,
     totalChecks,
+    pass,
+    eligibleCoins,
     startScan,
     stopScan,
     clearSignals,
     openSignal,
   } = useTerminal();
+  const { exchangeLabel, tickerStatus, tickerError, retry } = useMarketData();
   const [query, setQuery] = useState('');
   const [direction, setDirection] = useState<'all' | 'bullish' | 'bearish'>('all');
   const [advancedOpen, setAdvancedOpen] = useState(true);
 
-  const eligibleCoins = useMemo(
-    () => COINS.filter((coin) => (tickers[coin.symbol]?.quoteVolume24h ?? -1) >= settings.minVolume),
-    [settings.minVolume, tickers],
-  );
+  const eligibleCount = eligibleCoins.length;
   const filteredSignals = useMemo(
     () => signals.filter((signal) => {
       const matchesQuery = signal.symbol.toLowerCase().includes(query.toLowerCase()) || getCoin(signal.symbol).name.toLowerCase().includes(query.toLowerCase());
@@ -136,11 +140,7 @@ export default function DivergencesPage() {
 
   const bullishCount = signals.filter((signal) => signal.direction === 'bullish').length;
   const bearishCount = signals.length - bullishCount;
-  const exchangeMeta = getExchangeMeta(exchange);
-  const canStart = settings.timeframes.length > 0
-    && (settings.regular || settings.hidden)
-    && marketStatus !== 'loading'
-    && (eligibleCoins.length > 0 || marketStatus === 'error');
+  const canStart = settings.timeframes.length > 0 && (settings.regular || settings.hidden) && eligibleCount > 0 && tickerStatus !== 'error';
 
   const toggleTimeframe = (timeframe: Timeframe) => {
     const next = settings.timeframes.includes(timeframe)
@@ -163,37 +163,31 @@ export default function DivergencesPage() {
           <h1>Дивергенции <span>RSI</span></h1>
           <p>Поиск расхождений между движением цены и моментумом по всем монетам рынка.</p>
         </div>
-        <div className="intro-status">
-          <span className={`status-dot ${marketStatus === 'error' ? 'error' : ''}`} />
-          <div>
-            <b>Сканер {isScanning ? 'работает' : marketStatus === 'loading' ? 'подключается' : 'готов'}</b>
-            <small>{isScanning ? scanMessage : `${exchangeMeta.name} Spot · ${marketStatus === 'online' ? 'Public API' : marketStatus === 'loading' ? 'загрузка рынка' : 'нет соединения'}`}</small>
+        <div className="intro-actions">
+          <ExchangeSwitcher />
+          <div className="intro-status">
+            <span className={`status-dot ${tickerStatus === 'error' ? 'offline' : ''}`} />
+            <div>
+              <b>Сканер {isScanning ? 'работает' : 'готов'}</b>
+              <small>{isScanning ? scanMessage : `${exchangeLabel} · ${eligibleCount} контрактов · фьючерсы USDT`}</small>
+            </div>
           </div>
         </div>
       </section>
+
+      {tickerStatus === 'error' && (
+        <DataErrorPanel
+          title={`Нет данных с ${exchangeLabel}`}
+          message={tickerError ?? 'Биржа не отвечает: объёмы и монеты для сканирования недоступны.'}
+          onRetry={retry}
+        />
+      )}
 
       <div className="scanner-layout">
         <aside className="panel scanner-settings">
           <div className="settings-heading">
             <div><span className="panel-icon purple"><SlidersHorizontal size={17} /></span><div><h2>Параметры поиска</h2><p>Настройте область сканирования</p></div></div>
             <button className="icon-button subtle" onClick={() => updateSettings(DEFAULT_SETTINGS_RESET)} aria-label="Сбросить настройки"><RotateCcw size={15} /></button>
-          </div>
-
-          <div className="settings-section">
-            <div className="setting-label"><span><Database size={14} />Биржа</span><small>Spot · Public API</small></div>
-            <div className="exchange-options">
-              {EXCHANGES.map((item) => (
-                <button
-                  key={item.id}
-                  className={exchange === item.id ? 'selected' : ''}
-                  onClick={() => setExchange(item.id)}
-                >
-                  <i style={{ background: item.color, boxShadow: `0 0 7px ${item.color}44` }} />
-                  {item.name}
-                  {exchange === item.id && <Check size={11} />}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="settings-section">
@@ -213,9 +207,10 @@ export default function DivergencesPage() {
           </div>
 
           <div className="settings-section">
-            <div className="setting-label"><span><Database size={14} />Минимальный объём 24h</span><small>{eligibleCoins.length} монет</small></div>
+            <div className="setting-label"><span><Database size={14} />Минимальный объём 24h</span><small>{eligibleCount} монет</small></div>
             <div className="volume-presets">
               {[
+                { label: 'Все', value: 0 },
                 { label: '$10M', value: 10_000_000 },
                 { label: '$50M', value: 50_000_000 },
                 { label: '$100M', value: 100_000_000 },
@@ -269,6 +264,14 @@ export default function DivergencesPage() {
                   <input type="range" min={5} max={30} value={settings.rsiPeriod} onChange={(event) => updateSettings({ rsiPeriod: Number(event.target.value) })} />
                 </label>
                 <label className="select-setting">
+                  <span><b>Мин. свечей между пиками</b><small>Не меньше N баров между вершинами</small></span>
+                  <select value={settings.minPivotGap} onChange={(event) => updateSettings({ minPivotGap: Number(event.target.value) })}>
+                    {[4, 6, 8, 10, 12, 15, 20, 30].map((gap) => (
+                      <option key={gap} value={gap}>{gap}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="select-setting">
                   <span><b>Чувствительность пивотов</b><small>Баров слева и справа</small></span>
                   <select value={settings.pivotStrength} onChange={(event) => updateSettings({ pivotStrength: Number(event.target.value) })}>
                     <option value={2}>Высокая · 2</option>
@@ -282,7 +285,7 @@ export default function DivergencesPage() {
           </div>
 
           <div className="scan-summary">
-            <div><span>Монет в поиске</span><b>{eligibleCoins.length}</b></div>
+            <div><span>Контрактов в поиске</span><b>{eligibleCount}</b></div>
             <i />
             <div><span>Проверок</span><b>{totalChecks}</b></div>
             <i />
@@ -296,22 +299,22 @@ export default function DivergencesPage() {
           >
             {isScanning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
           </button>
-          {marketStatus === 'error' && <p className="settings-warning">Нет соединения с {exchangeMeta.name}. Нажмите «Пуск поиска» для повторной попытки.</p>}
-          {!canStart && marketStatus !== 'error' && (
+          {!canStart && (
             <p className="settings-warning">
-              {marketStatus === 'loading'
-                ? 'Загружаем актуальные объёмы торгов…'
-                : eligibleCoins.length === 0
-                  ? 'Нет монет с заданным объёмом торгов.'
+              {tickerStatus === 'error'
+                ? 'Нет связи с биржей — объёмы недоступны. Нажмите «Повторить запрос» выше.'
+                : eligibleCount === 0
+                  ? 'Нет монет с выбранным минимальным объёмом — снизьте порог.'
                   : 'Выберите хотя бы один таймфрейм и тип дивергенции.'}
             </p>
           )}
+          {scanError && !isScanning && <p className="settings-warning error">{scanError}</p>}
 
           {(isScanning || progress > 0) && (
             <div className="scan-progress-block">
               <div className="scan-progress-label"><span><i className={isScanning ? 'scanning-pulse' : 'done-dot'} />{scanMessage}</span><b>{progress}%</b></div>
               <div className="scan-progress-track"><i style={{ width: `${progress}%` }} /></div>
-              <small>Проверено {scannedCount} из {totalChecks}</small>
+              <small>Проход {pass} · проверено {scannedCount} из {totalChecks}{isScanning ? ' · фоновый режим' : ''}</small>
             </div>
           )}
         </aside>
@@ -346,7 +349,7 @@ export default function DivergencesPage() {
               <div className="scanner-empty scanning-empty">
                 <div className="scanner-radar"><span /><span /><Radar size={34} /></div>
                 <h3>Ищем расхождения на рынке</h3>
-                <p>Проверяем {eligibleCoins.length} монет на {settings.timeframes.length} таймфреймах. Первые сигналы появятся здесь автоматически.</p>
+                <p>Проверяем {eligibleCount} контрактов на {settings.timeframes.length} таймфреймах. Проходы идут один за другим, пока сканер включён.</p>
                 <div className="scanning-asset"><i className="scanning-pulse" />{scanMessage}</div>
               </div>
             ) : signals.length > 0 ? (
@@ -375,9 +378,10 @@ export default function DivergencesPage() {
 
 const DEFAULT_SETTINGS_RESET = {
   timeframes: ['15m', '1h', '4h'] as Timeframe[],
-  minVolume: 50_000_000,
+  minVolume: 0,
+  minPivotGap: 10,
   rsiPeriod: 14,
-  pivotStrength: 3,
+  pivotStrength: 5,
   regular: true,
   hidden: false,
 };

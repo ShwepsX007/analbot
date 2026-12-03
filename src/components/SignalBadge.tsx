@@ -35,10 +35,10 @@ export default function SignalBadge({ signal, compact = false }: { signal: Diver
   );
 }
 
-export function ConfidenceMeter({ value }: { value: number }) {
+export function ScoreMeter({ value }: { value: number }) {
   return (
-    <div className="confidence-meter">
-      <div className="confidence-track"><i style={{ width: `${value}%` }} /></div>
+    <div className="score-meter">
+      <div className="score-track"><i style={{ width: `${value}%` }} /></div>
       <b>{value}%</b>
     </div>
   );

@@ -1,0 +1,24 @@
+[Unit]
+Description=ANALBOT Formation Terminal (static SPA server)
+Documentation=file:///opt/analbot-terminal/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=analbot
+Group=analbot
+WorkingDirectory=/opt/analbot-terminal
+Environment=NODE_ENV=production
+Environment=PORT=8080
+Environment=HOST=0.0.0.0
+ExecStart=/usr/bin/node /opt/analbot-terminal/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

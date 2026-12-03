@@ -12,9 +12,9 @@ import {
   Waves,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import ExchangeBadge from './ExchangeBadge';
 import { useTerminal } from '../context/TerminalContext';
-import { getExchangeMeta } from '../data/exchanges';
-import { getCoin } from '../data/market';
+import { getCoin } from '../data/coins';
 import type { DivergenceSignal } from '../types';
 import { formatPrice } from '../types';
 import { CoinIcon } from './SignalBadge';
@@ -38,7 +38,7 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
         <CoinIcon base={coin.base} color={coin.color} size={28} />
         <span className="feed-signal-coin">
           <b>{coin.base}<small>/USDT</small></b>
-          <small>{getExchangeMeta(signal.exchange).name} · {signal.timeframe.toUpperCase()} · {timeAgo(signal.detectedAt)}</small>
+          <span className="feed-signal-meta"><ExchangeBadge id={signal.exchange} /><small>{signal.timeframe.toUpperCase()} · {timeAgo(signal.detectedAt)}</small></span>
         </span>
         <span className={`feed-direction ${signal.direction}`}>
           {signal.direction === 'bullish' ? '↗' : '↘'}
@@ -46,7 +46,7 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
       </span>
       <span className="feed-signal-name">
         <b>{signal.kind === 'regular' ? 'Обычная' : 'Скрытая'} {signal.direction === 'bullish' ? 'бычья' : 'медвежья'}</b>
-        <small>Сила {signal.confidence}%</small>
+        <small>Оценка {signal.score}%</small>
       </span>
       <span className="feed-signal-data">
         <span><small>Цена</small><b>{formatPrice(signal.priceStart)} → {formatPrice(signal.priceEnd)}</b></span>
@@ -75,7 +75,7 @@ export default function SignalFeed() {
   const [activeTab, setActiveTab] = useState<FeedTab>('divergences');
 
   const feedSignals = useMemo(
-    () => [...signals].sort((a, b) => b.detectedAt - a.detectedAt || b.confidence - a.confidence),
+    () => [...signals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
     [signals],
   );
 
