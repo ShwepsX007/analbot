@@ -308,17 +308,9 @@ export default function FormationsPage() {
                     ))}
                   </select>
                 </label>
-                <label className="select-setting">
-                  <span><b>Глубина прошлого лоя</b><small>Минимум за N свечей до сигнальной</small></span>
-                  <select
-                    value={formationSettings.lookbackBars}
-                    onChange={(event) => updateFormationSettings({ lookbackBars: Number(event.target.value) })}
-                  >
-                    {[10, 20, 50, 100, 200].map((bars) => (
-                      <option key={bars} value={bars}>{bars}</option>
-                    ))}
-                  </select>
-                </label>
+                <p className="setting-hint">
+                  Уровень — всегда лоу или хай свечи, непосредственно предыдущей перед сигнальной.
+                </p>
               </div>
             )}
           </div>

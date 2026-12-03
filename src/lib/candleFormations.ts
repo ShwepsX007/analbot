@@ -45,11 +45,12 @@ interface SweepCandidate {
  * - `high_sweep` — the wick pierces the previous high, the candle closes back
  *   below it with the whole body inside the range (bearish rejection).
  *
- * The level is the extreme of the `lookbackBars` candles that precede the
- * pattern candle (lowest low / highest high). Only closed candles are
- * inspected, and only those no older than `maxSignalAgeBars` closed bars are
- * reported. Both patterns can trigger on the same candle — a wide bar that
- * sweeps a range from both sides produces two separate signals.
+ * The level is always the extreme of the candle immediately before the
+ * pattern candle — no lookback window: `candles[i - 1].low` /
+ * `candles[i - 1].high`. Only closed candles are inspected, and only those
+ * no older than `maxSignalAgeBars` closed bars are reported. Both patterns
+ * can trigger on the same candle — a wide bar that sweeps the previous one
+ * from both sides produces two separate signals.
  */
 export function detectFormations(
   coin: Coin,
@@ -61,14 +62,13 @@ export function detectFormations(
   tuning: Partial<FormationTuning> = {},
 ): FormationSignal[] {
   const config: FormationTuning = { ...FORMATION_DEFAULTS, ...tuning };
-  const lookback = Math.max(2, Math.round(settings.lookbackBars));
   const maxAge = Math.max(1, Math.round(settings.maxSignalAgeBars));
   const wantLow = settings.lowSweep;
   const wantHigh = settings.highSweep;
   if (!wantLow && !wantHigh) return [];
 
   const closedCount = closedCandleCount(candles, timeframe);
-  if (closedCount < lookback + 1) return [];
+  if (closedCount < 2) return [];
 
   const atr = calculateATR(candles, ATR_PERIOD);
   const lastAtr = [...atr].reverse().find((value) => value !== null) ?? null;
@@ -81,51 +81,38 @@ export function detectFormations(
   const volumeRatio = previousVolume > 0 ? recentVolume / previousVolume : 1;
 
   // Walk closed candles from the newest one backwards; the age filter lets
-  // us stop as soon as the window is exhausted.
+  // us stop as soon as the window is exhausted. The level is strictly the
+  // extreme of the immediately preceding candle.
   const candidates: SweepCandidate[] = [];
-  for (let i = closedCount - 1; i >= lookback; i -= 1) {
+  for (let i = closedCount - 1; i >= 1; i -= 1) {
     const ageBars = closedCount - 1 - i;
     if (ageBars > maxAge) break;
 
     const candle = candles[i];
-    let lowLevel = Number.POSITIVE_INFINITY;
-    let lowLevelIndex = i;
-    let highLevel = Number.NEGATIVE_INFINITY;
-    let highLevelIndex = i;
-    for (let j = i - lookback; j < i; j += 1) {
-      if (candles[j].low < lowLevel) {
-        lowLevel = candles[j].low;
-        lowLevelIndex = j;
-      }
-      if (candles[j].high > highLevel) {
-        highLevel = candles[j].high;
-        highLevelIndex = j;
-      }
-    }
-    if (!Number.isFinite(lowLevel) || !Number.isFinite(highLevel)) continue;
+    const previous = candles[i - 1];
 
     // Low sweep: the wick pierces the previous low, the whole body (open and
     // close) stays above it — a genuine sweep, not a breakdown candle.
     if (
       wantLow &&
-      candle.low < lowLevel &&
-      candle.close > lowLevel &&
-      candle.open > lowLevel &&
-      lowLevel - candle.low >= minSweep
+      candle.low < previous.low &&
+      candle.close > previous.low &&
+      candle.open > previous.low &&
+      previous.low - candle.low >= minSweep
     ) {
-      candidates.push({ index: i, level: lowLevel, levelIndex: lowLevelIndex, ageBars, pattern: 'low_sweep' });
+      candidates.push({ index: i, level: previous.low, levelIndex: i - 1, ageBars, pattern: 'low_sweep' });
     }
 
     // High sweep: the wick pierces the previous high, the whole body stays
     // below it — buyers failed to hold price above the resistance.
     if (
       wantHigh &&
-      candle.high > highLevel &&
-      candle.close < highLevel &&
-      candle.open < highLevel &&
-      candle.high - highLevel >= minSweep
+      candle.high > previous.high &&
+      candle.close < previous.high &&
+      candle.open < previous.high &&
+      candle.high - previous.high >= minSweep
     ) {
-      candidates.push({ index: i, level: highLevel, levelIndex: highLevelIndex, ageBars, pattern: 'high_sweep' });
+      candidates.push({ index: i, level: previous.high, levelIndex: i - 1, ageBars, pattern: 'high_sweep' });
     }
   }
 

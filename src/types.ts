@@ -129,8 +129,6 @@ export interface FormationSettings {
   minVolume: number;
   /** Freshness filter: report only formations no older than N closed bars. */
   maxSignalAgeBars: number;
-  /** How many bars back the "previous extreme" level is searched. */
-  lookbackBars: number;
   /** Sweep of the previous low (bullish). */
   lowSweep: boolean;
   /** Sweep of the previous high (bearish). */
@@ -141,7 +139,6 @@ export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
   timeframes: ['15m', '1h', '4h'],
   minVolume: 0,
   maxSignalAgeBars: 5,
-  lookbackBars: 20,
   lowSweep: true,
   highSweep: true,
 };
