@@ -15,8 +15,8 @@ import { useNavigate } from 'react-router-dom';
 import ExchangeBadge from './ExchangeBadge';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin } from '../data/coins';
-import type { DivergenceSignal } from '../types';
-import { formatPrice } from '../types';
+import { ageInBars, barsAgoLabel, isFreshSignal } from '../lib/signals';
+import { formationPatternLabel, formatPrice, type DivergenceSignal, type FormationSignal } from '../types';
 import { CoinIcon } from './SignalBadge';
 
 type FeedTab = 'divergences' | 'candles';
@@ -46,7 +46,7 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
       </span>
       <span className="feed-signal-name">
         <b>{signal.kind === 'regular' ? 'Обычная' : 'Скрытая'} {signal.direction === 'bullish' ? 'бычья' : 'медвежья'}</b>
-        <small>Оценка {signal.score}%</small>
+        <small>Оценка {signal.score}% · {barsAgoLabel(ageInBars(signal.endTime, signal.timeframe))}</small>
       </span>
       <span className="feed-signal-data">
         <span><small>Цена</small><b>{formatPrice(signal.priceStart)} → {formatPrice(signal.priceEnd)}</b></span>
@@ -57,30 +57,79 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
   );
 }
 
+function FormationFeedSignal({ formation, selected, onOpen }: { formation: FormationSignal; selected: boolean; onOpen: () => void }) {
+  const coin = getCoin(formation.symbol);
+  return (
+    <button className={`feed-signal ${formation.direction} ${selected ? 'selected' : ''}`} onClick={onOpen}>
+      <span className="feed-signal-accent" />
+      <span className="feed-signal-top">
+        <CoinIcon base={coin.base} color={coin.color} size={28} />
+        <span className="feed-signal-coin">
+          <b>{coin.base}<small>/USDT</small></b>
+          <span className="feed-signal-meta"><ExchangeBadge id={formation.exchange} /><small>{formation.timeframe.toUpperCase()} · {timeAgo(formation.detectedAt)}</small></span>
+        </span>
+        <span className={`feed-direction ${formation.direction}`}>↗</span>
+      </span>
+      <span className="feed-signal-name">
+        <b>{formationPatternLabel(formation.pattern)}</b>
+        <small>Оценка {formation.score}% · {barsAgoLabel(ageInBars(formation.candleTime, formation.timeframe))}</small>
+      </span>
+      <span className="feed-signal-data">
+        <span><small>Уровень</small><b>{formatPrice(formation.level)}</b></span>
+        <span><small>Прокол</small><b>−{formation.sweepDepthPct.toFixed(2)}%</b></span>
+      </span>
+      <span className="feed-signal-open"><Crosshair size={12} />Показать на графике</span>
+    </button>
+  );
+}
+
 export default function SignalFeed() {
   const navigate = useNavigate();
   const {
+    settings,
+    formationSettings,
     signals,
+    formationSignals,
     selectedSignal,
+    selectedFormation,
     isScanning,
     progress,
     scannedCount,
     totalChecks,
     hasUnseenSignals,
+    hasUnseenFormations,
     startScan,
     stopScan,
     openSignal,
+    openFormation,
     markSignalsSeen,
+    markFormationsSeen,
   } = useTerminal();
   const [activeTab, setActiveTab] = useState<FeedTab>('divergences');
 
   const feedSignals = useMemo(
-    () => [...signals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
-    [signals],
+    () =>
+      signals
+        .filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars))
+        .sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
+    [signals, settings.maxSignalAgeBars],
+  );
+
+  const feedFormations = useMemo(
+    () =>
+      formationSignals
+        .filter((formation) => isFreshSignal(formation.candleTime, formation.timeframe, formationSettings.maxSignalAgeBars))
+        .sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
+    [formationSignals, formationSettings.maxSignalAgeBars],
   );
 
   const openOnChart = (signal: DivergenceSignal) => {
     openSignal(signal);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openFormationOnChart = (formation: FormationSignal) => {
+    openFormation(formation);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -106,12 +155,20 @@ export default function SignalFeed() {
         >
           <Waves size={14} />
           <span>Дивергенции</span>
-          {signals.length > 0 && <b>{signals.length}</b>}
+          {feedSignals.length > 0 && <b>{feedSignals.length}</b>}
         </button>
-        <button className="feed-tab feed-tab-soon" disabled title="Вкладка появится вместе с новым типом сигналов">
+        <button
+          role="tab"
+          aria-selected={activeTab === 'candles'}
+          className={`feed-tab ${activeTab === 'candles' ? 'active' : ''} ${hasUnseenFormations ? 'has-new' : ''}`}
+          onClick={() => {
+            setActiveTab('candles');
+            markFormationsSeen();
+          }}
+        >
           <CandlestickChart size={14} />
           <span>Свечные</span>
-          <small>скоро</small>
+          {feedFormations.length > 0 && <b>{feedFormations.length}</b>}
         </button>
       </div>
 
@@ -133,17 +190,34 @@ export default function SignalFeed() {
               onOpen={() => openOnChart(signal)}
             />
           ))
-        ) : activeTab === 'divergences' && isScanning ? (
+        ) : activeTab === 'candles' && feedFormations.length > 0 ? (
+          feedFormations.map((formation) => (
+            <FormationFeedSignal
+              key={formation.id}
+              formation={formation}
+              selected={selectedFormation?.id === formation.id}
+              onOpen={() => openFormationOnChart(formation)}
+            />
+          ))
+        ) : isScanning ? (
           <div className="feed-empty">
             <div className="feed-radar"><span /><Radar size={25} /></div>
             <b>Ищем первые сигналы</b>
-            <p>Новые дивергенции будут появляться здесь сразу после обнаружения.</p>
+            <p>
+              {activeTab === 'divergences'
+                ? 'Новые дивергенции будут появляться здесь сразу после обнаружения.'
+                : 'Свежие свипы прошлого лоя будут появляться здесь сразу после обнаружения.'}
+            </p>
           </div>
         ) : (
           <div className="feed-empty">
             <div className="feed-radar idle"><span /><Sparkles size={23} /></div>
             <b>Пока нет сигналов</b>
-            <p>Запустите сканер — лента начнёт наполняться найденными дивергенциями.</p>
+            <p>
+              {activeTab === 'divergences'
+                ? 'Запустите сканер — лента начнёт наполняться найденными дивергенциями.'
+                : 'Запустите сканер — лента начнёт наполняться свечными формациями.'}
+            </p>
             <button className="feed-start-button" onClick={startScan}><Play size={12} fill="currentColor" />Запустить сканер</button>
           </div>
         )}
@@ -153,9 +227,9 @@ export default function SignalFeed() {
         {isScanning ? (
           <button onClick={stopScan}><Square size={11} fill="currentColor" />Остановить</button>
         ) : (
-          <button onClick={startScan} disabled={signals.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{signals.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
+          <button onClick={startScan} disabled={feedSignals.length === 0 && feedFormations.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{feedSignals.length + feedFormations.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
         )}
-        <button onClick={() => navigate('/divergences')}><Settings2 size={12} />Настроить<ChevronRight size={12} /></button>
+        <button onClick={() => navigate(activeTab === 'divergences' ? '/divergences' : '/formations')}><Settings2 size={12} />Настроить<ChevronRight size={12} /></button>
       </div>
     </aside>
   );

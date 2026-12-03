@@ -10,11 +10,16 @@ import {
 } from 'react';
 import { getExchange } from '../data/exchanges';
 import { describeError, fetchKlinesCached } from '../data/exchanges/client';
+import { detectLowSweepFormations } from '../lib/candleFormations';
 import { detectDivergences } from '../lib/indicators';
 import {
+  DEFAULT_FORMATION_SETTINGS,
   DEFAULT_SCAN_SETTINGS,
+  TIMEFRAMES,
   type Coin,
   type DivergenceSignal,
+  type FormationSettings,
+  type FormationSignal,
   type ScanSettings,
   type Timeframe,
 } from '../types';
@@ -24,6 +29,9 @@ interface TerminalContextValue {
   settings: ScanSettings;
   updateSettings: (patch: Partial<ScanSettings>) => void;
   signals: DivergenceSignal[];
+  formationSettings: FormationSettings;
+  updateFormationSettings: (patch: Partial<FormationSettings>) => void;
+  formationSignals: FormationSignal[];
   isScanning: boolean;
   progress: number;
   scanMessage: string;
@@ -32,16 +40,22 @@ interface TerminalContextValue {
   totalChecks: number;
   pass: number;
   eligibleCoins: Coin[];
+  eligibleFormationCoins: Coin[];
   hasUnseenSignals: boolean;
+  hasUnseenFormations: boolean;
   startScan: () => void;
   stopScan: () => void;
   clearSignals: () => void;
+  clearFormations: () => void;
   markSignalsSeen: () => void;
+  markFormationsSeen: () => void;
   selectedSignal: DivergenceSignal | null;
+  selectedFormation: FormationSignal | null;
   selectedSymbol: string;
   selectedTimeframe: Timeframe;
   selectMarket: (symbol: string, timeframe?: Timeframe) => void;
   openSignal: (signal: DivergenceSignal) => void;
+  openFormation: (formation: FormationSignal) => void;
   clearSelectedSignal: () => void;
 }
 
@@ -53,22 +67,61 @@ const REQUEST_GAP_MS = 70;
 const PASS_PAUSE_MS = 4000;
 const MAX_SIGNALS = 300;
 
-function mergeSignals(current: DivergenceSignal[], found: DivergenceSignal[]): DivergenceSignal[] {
-  const byId = new Map(current.map((signal) => [signal.id, signal]));
-  for (const signal of found) {
-    const existing = byId.get(signal.id);
-    if (!existing || signal.score > existing.score) byId.set(signal.id, signal);
+interface Scored {
+  id: string;
+  score: number;
+}
+
+function mergeScored<T extends Scored>(
+  current: T[],
+  found: T[],
+  comparator: (a: T, b: T) => number,
+): T[] {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  for (const item of found) {
+    const existing = byId.get(item.id);
+    if (!existing || item.score > existing.score) byId.set(item.id, item);
   }
-  return Array.from(byId.values())
-    .sort((a, b) => b.score - a.score || b.endTime - a.endTime)
-    .slice(0, MAX_SIGNALS);
+  return Array.from(byId.values()).sort(comparator).slice(0, MAX_SIGNALS);
+}
+
+function mergeSignals(current: DivergenceSignal[], found: DivergenceSignal[]): DivergenceSignal[] {
+  return mergeScored(current, found, (a, b) => b.score - a.score || b.endTime - a.endTime);
+}
+
+function mergeFormations(current: FormationSignal[], found: FormationSignal[]): FormationSignal[] {
+  return mergeScored(current, found, (a, b) => b.score - a.score || b.candleTime - a.candleTime);
+}
+
+/** True while at least one divergence type is enabled with at least one timeframe. */
+function divergenceScanActive(settings: ScanSettings): boolean {
+  return (settings.regular || settings.hidden) && settings.timeframes.length > 0;
+}
+
+/** The formation scanner runs while it has at least one timeframe selected. */
+function formationScanActive(settings: FormationSettings): boolean {
+  return settings.timeframes.length > 0;
+}
+
+/** Timeframes the running scanner has to cover: the union of both scanners. */
+function activeTimeframes(settings: ScanSettings, formation: FormationSettings): Timeframe[] {
+  const active = new Set<Timeframe>();
+  if (divergenceScanActive(settings)) {
+    for (const timeframe of settings.timeframes) active.add(timeframe);
+  }
+  if (formationScanActive(formation)) {
+    for (const timeframe of formation.timeframes) active.add(timeframe);
+  }
+  return TIMEFRAMES.filter((timeframe) => active.has(timeframe));
 }
 
 export function TerminalProvider({ children }: { children: ReactNode }) {
   const { exchange, tickers, symbol, timeframe, selectMarket: selectMarketData, universe } = useMarketData();
 
   const [settings, setSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
+  const [formationSettings, setFormationSettings] = useState<FormationSettings>(DEFAULT_FORMATION_SETTINGS);
   const [signals, setSignals] = useState<DivergenceSignal[]>([]);
+  const [formationSignals, setFormationSignals] = useState<FormationSignal[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [scanMessage, setScanMessage] = useState('Сканер готов к работе');
@@ -77,20 +130,33 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const [scanTotal, setScanTotal] = useState(0);
   const [pass, setPass] = useState(1);
   const [hasUnseenSignals, setHasUnseenSignals] = useState(false);
+  const [hasUnseenFormations, setHasUnseenFormations] = useState(false);
   const [selectedSignal, setSelectedSignal] = useState<DivergenceSignal | null>(null);
+  const [selectedFormation, setSelectedFormation] = useState<FormationSignal | null>(null);
   const sessionRef = useRef(0);
   const settingsRef = useRef(settings);
+  const formationSettingsRef = useRef(formationSettings);
   const tickersRef = useRef(tickers);
   const eligibleRef = useRef<Coin[]>([]);
+  const eligibleFormationRef = useRef<Coin[]>([]);
 
   const eligibleCoins = useMemo(
     () => universe.filter((coin) => (tickers[coin.base]?.volume24h ?? 0) >= settings.minVolume),
     [universe, tickers, settings.minVolume],
   );
 
+  const eligibleFormationCoins = useMemo(
+    () => universe.filter((coin) => (tickers[coin.base]?.volume24h ?? 0) >= formationSettings.minVolume),
+    [universe, tickers, formationSettings.minVolume],
+  );
+
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    formationSettingsRef.current = formationSettings;
+  }, [formationSettings]);
 
   useEffect(() => {
     tickersRef.current = tickers;
@@ -100,13 +166,20 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     eligibleRef.current = eligibleCoins;
   }, [eligibleCoins]);
 
+  useEffect(() => {
+    eligibleFormationRef.current = eligibleFormationCoins;
+  }, [eligibleFormationCoins]);
+
   // Switching the exchange invalidates every signal found on the previous one.
   useEffect(() => {
     sessionRef.current += 1;
     setIsScanning(false);
     setSignals([]);
+    setFormationSignals([]);
     setHasUnseenSignals(false);
+    setHasUnseenFormations(false);
     setSelectedSignal(null);
+    setSelectedFormation(null);
     setProgress(0);
     setScannedCount(0);
     setPass(1);
@@ -116,6 +189,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback((patch: Partial<ScanSettings>) => {
     setSettings((current) => ({ ...current, ...patch }));
+  }, []);
+
+  const updateFormationSettings = useCallback((patch: Partial<FormationSettings>) => {
+    setFormationSettings((current) => ({ ...current, ...patch }));
   }, []);
 
   const stopScan = useCallback(() => {
@@ -134,13 +211,29 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     setScanMessage('Сканер готов к работе');
   }, []);
 
+  const clearFormations = useCallback(() => {
+    setFormationSignals([]);
+    setHasUnseenFormations(false);
+    setSelectedFormation(null);
+    setProgress(0);
+    setScannedCount(0);
+    setScanError(null);
+    setScanMessage('Сканер готов к работе');
+  }, []);
+
   /**
-   * Continuous background scan: walks every eligible contract of the exchange,
-   * then starts the next pass until the user presses "Остановить".
+   * Continuous background scan: one pass fetches candles for every eligible
+   * contract of the exchange and runs both detectors on the same data
+   * (divergences and candle formations), then starts the next pass until the
+   * user presses "Остановить".
    */
   const startScan = useCallback(() => {
-    if (settings.timeframes.length === 0 || (!settings.regular && !settings.hidden)) return;
-    if (eligibleCoins.length === 0) {
+    const currentSettings = settingsRef.current;
+    const currentFormation = formationSettingsRef.current;
+    const divergenceActive = divergenceScanActive(currentSettings);
+    const formationActive = formationScanActive(currentFormation);
+    if (!divergenceActive && !formationActive) return;
+    if (eligibleRef.current.length === 0 && eligibleFormationRef.current.length === 0) {
       setScanError('Нет контрактов для сканирования — дождитесь загрузки списка биржи.');
       return;
     }
@@ -152,17 +245,40 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     setProgress(0);
     setScannedCount(0);
     setHasUnseenSignals(false);
+    setHasUnseenFormations(false);
 
     let passNumber = 1;
     setPass(1);
 
     const run = async () => {
       while (sessionRef.current === session) {
-        const currentSettings = settingsRef.current;
-        const coins = eligibleRef.current;
-        const tasks = coins.flatMap((coin) =>
-          currentSettings.timeframes.map((scanTimeframe) => ({ coin, timeframe: scanTimeframe })),
+        const activeSettings = settingsRef.current;
+        const activeFormation = formationSettingsRef.current;
+        const divActive = divergenceScanActive(activeSettings);
+        const formActive = formationScanActive(activeFormation);
+        const timeframes = activeTimeframes(activeSettings, activeFormation);
+
+        const divergenceCoins = new Set(eligibleRef.current.map((coin) => coin.symbol));
+        const formationCoins = new Set(eligibleFormationRef.current.map((coin) => coin.symbol));
+        const coinPool = Array.from(
+          new Map([...eligibleRef.current, ...eligibleFormationRef.current].map((coin) => [coin.symbol, coin])).values(),
         );
+
+        interface ScanTask {
+          coin: Coin;
+          timeframe: Timeframe;
+          runDivergence: boolean;
+          runFormation: boolean;
+        }
+        const tasks: ScanTask[] = [];
+        for (const coin of coinPool) {
+          for (const timeframe of timeframes) {
+            const runDivergence = divActive && divergenceCoins.has(coin.symbol);
+            const runFormation = formActive && formationCoins.has(coin.symbol);
+            if (runDivergence || runFormation) tasks.push({ coin, timeframe, runDivergence, runFormation });
+          }
+        }
+
         if (tasks.length === 0) {
           setIsScanning(false);
           setScanMessage('Нет контрактов для сканирования');
@@ -196,11 +312,21 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
           if (candles) {
             const volume24h = tickersRef.current[task.coin.base]?.volume24h ?? 0;
-            const found = detectDivergences(task.coin, task.timeframe, candles, currentSettings, exchange, volume24h);
-            if (found.length > 0) {
-              foundCount += found.length;
-              setSignals((current) => mergeSignals(current, found));
-              setHasUnseenSignals(true);
+            if (task.runDivergence) {
+              const found = detectDivergences(task.coin, task.timeframe, candles, activeSettings, exchange, volume24h);
+              if (found.length > 0) {
+                foundCount += found.length;
+                setSignals((current) => mergeSignals(current, found));
+                setHasUnseenSignals(true);
+              }
+            }
+            if (task.runFormation) {
+              const found = detectLowSweepFormations(task.coin, task.timeframe, candles, activeFormation, exchange, volume24h);
+              if (found.length > 0) {
+                foundCount += found.length;
+                setFormationSignals((current) => mergeFormations(current, found));
+                setHasUnseenFormations(true);
+              }
             }
           }
 
@@ -221,14 +347,16 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     };
 
     void run();
-  }, [settings, eligibleCoins.length, exchange]);
+  }, [exchange]);
 
   const markSignalsSeen = useCallback(() => setHasUnseenSignals(false), []);
+  const markFormationsSeen = useCallback(() => setHasUnseenFormations(false), []);
 
   const selectMarket = useCallback(
     (nextSymbol: string, nextTimeframe?: Timeframe) => {
       selectMarketData(nextSymbol, nextTimeframe);
       setSelectedSignal(null);
+      setSelectedFormation(null);
     },
     [selectMarketData],
   );
@@ -237,20 +365,49 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     (signal: DivergenceSignal) => {
       selectMarketData(signal.symbol, signal.timeframe);
       setSelectedSignal(signal);
+      setSelectedFormation(null);
       setHasUnseenSignals(false);
     },
     [selectMarketData],
   );
 
-  const clearSelectedSignal = useCallback(() => setSelectedSignal(null), []);
+  const openFormation = useCallback(
+    (formation: FormationSignal) => {
+      selectMarketData(formation.symbol, formation.timeframe);
+      setSelectedFormation(formation);
+      setSelectedSignal(null);
+      setHasUnseenFormations(false);
+    },
+    [selectMarketData],
+  );
 
-  const totalChecks = isScanning ? scanTotal : eligibleCoins.length * settings.timeframes.length;
+  const clearSelectedSignal = useCallback(() => {
+    setSelectedSignal(null);
+    setSelectedFormation(null);
+  }, []);
+
+  /** Same task estimate the scan loop builds, for the "Проверок" counters. */
+  const estimatedChecks = useMemo(() => {
+    const divActive = divergenceScanActive(settings);
+    const formActive = formationScanActive(formationSettings);
+    if (!divActive && !formActive) return 0;
+    const timeframes = activeTimeframes(settings, formationSettings).length;
+    const pool = new Map<string, Coin>();
+    if (divActive) for (const coin of eligibleCoins) pool.set(coin.symbol, coin);
+    if (formActive) for (const coin of eligibleFormationCoins) pool.set(coin.symbol, coin);
+    return pool.size * timeframes;
+  }, [settings, formationSettings, eligibleCoins, eligibleFormationCoins]);
+
+  const totalChecks = isScanning ? scanTotal : estimatedChecks;
 
   const value = useMemo(
     () => ({
       settings,
       updateSettings,
       signals,
+      formationSettings,
+      updateFormationSettings,
+      formationSignals,
       isScanning,
       progress,
       scanMessage,
@@ -259,22 +416,31 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       totalChecks,
       pass,
       eligibleCoins,
+      eligibleFormationCoins,
       hasUnseenSignals,
+      hasUnseenFormations,
       startScan,
       stopScan,
       clearSignals,
+      clearFormations,
       markSignalsSeen,
+      markFormationsSeen,
       selectedSignal,
+      selectedFormation,
       selectedSymbol: symbol,
       selectedTimeframe: timeframe,
       selectMarket,
       openSignal,
+      openFormation,
       clearSelectedSignal,
     }),
     [
       settings,
       updateSettings,
       signals,
+      formationSettings,
+      updateFormationSettings,
+      formationSignals,
       isScanning,
       progress,
       scanMessage,
@@ -283,16 +449,22 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       totalChecks,
       pass,
       eligibleCoins,
+      eligibleFormationCoins,
       hasUnseenSignals,
+      hasUnseenFormations,
       startScan,
       stopScan,
       clearSignals,
+      clearFormations,
       markSignalsSeen,
+      markFormationsSeen,
       selectedSignal,
+      selectedFormation,
       symbol,
       timeframe,
       selectMarket,
       openSignal,
+      openFormation,
       clearSelectedSignal,
     ],
   );

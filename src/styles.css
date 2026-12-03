@@ -136,9 +136,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .nav-scanning-dot, .scanning-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--purple); box-shadow: 0 0 8px var(--purple); animation: pulse 1.1s infinite; }
 @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
-.nav-soon { color: #475569; gap: 7px; cursor: default; }
-.nav-soon:hover { color: #475569; background: transparent; }
-.nav-soon small { font-size: 8px; text-transform: uppercase; letter-spacing: .08em; border: 1px solid #263145; border-radius: 4px; padding: 2px 4px; }
 .header-status { display: flex; align-items: center; gap: 17px; justify-self: end; }
 .feed-status { display: flex; align-items: center; gap: 6px; color: #738197; font-size: 9px; font-weight: 600; letter-spacing: .1em; }
 .feed-status i, .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(39,217,174,.6); }
@@ -499,7 +496,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 @media (max-width: 1120px) {
   .app-header { grid-template-columns: 210px 1fr auto; padding: 0 18px; }
-  .nav-soon { display: none; }
   .market-toolbar { flex-wrap: wrap; gap: 13px 22px; }
   .market-identity { min-width: 260px; }
   .market-stats { order: 3; flex-basis: 100%; justify-content: flex-start; padding-top: 9px; border-top: 1px solid rgba(145,163,184,.06); }
@@ -609,8 +605,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   0%, 100% { box-shadow: inset 0 0 0 rgba(167,139,250,0); }
   50% { box-shadow: inset 0 0 15px rgba(167,139,250,.12), 0 0 10px rgba(167,139,250,.08); }
 }
-.feed-tab-soon { color: #405066; cursor: default; }
-.feed-tab-soon small { font-size: 6px; text-transform: uppercase; letter-spacing: .05em; padding: 2px 3px; border: 1px solid #222e40; border-radius: 3px; }
 .feed-scan-status { padding: 10px 12px; background: rgba(139,92,246,.04); border-bottom: 1px solid rgba(167,139,250,.09); }
 .feed-scan-status > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #8c9bb0; font-size: 8px; }
 .feed-scan-status > div:first-child span { display: flex; align-items: center; gap: 6px; }
@@ -727,3 +721,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .signal-details-head h3 .exchange-badge { margin-left: 6px; vertical-align: middle; }
 .signal-result-meta .exchange-badge { margin-right: 1px; }
 .settings-warning.error { color: #e79aa9; }
+
+/* Candle formations page */
+.age-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border-radius: 5px; background: rgba(96,165,250,.08); border: 1px solid rgba(96,165,250,.15); color: #8db4f2; font-size: 8px; font-weight: 550; white-space: nowrap; }
+.type-toggle.disabled { opacity: .45; cursor: default; }
+.type-toggle.disabled:hover { border-color: rgba(145,163,186,.08); }
+.pattern-soon { font-size: 7px; text-transform: uppercase; letter-spacing: .08em; border: 1px solid #263145; border-radius: 4px; padding: 2px 4px; color: #5a6a7e; }
+.setting-hint { margin: 9px 0 0; color: #4f5d70; font-size: 8px; line-height: 1.55; }
+.formation-mini-chart { margin-top: 12px; padding: 9px 10px 8px; background: rgba(5,9,14,.32); border: 1px solid rgba(145,163,186,.065); border-radius: 8px; }
+.formation-mini-chart svg { width: 100%; height: 73px; display: block; overflow: visible; }
+.sweep-level-line { stroke: #27d9ae; stroke-width: 1.6; }
+.sweep-level-point { fill: #27d9ae; stroke: rgba(39,217,174,.25); stroke-width: 4; }
+.sweep-level-dash { stroke: rgba(39,217,174,.28); stroke-width: 1; stroke-dasharray: 2 4; }
+.sweep-wick { stroke: #93a3b8; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.sweep-wick-below { stroke: #27d9ae; stroke-width: 2.6; vector-effect: non-scaling-stroke; }
+.sweep-body.up { fill: rgba(39,217,174,.85); stroke: #27d9ae; stroke-width: 1; }
+.sweep-body.down { fill: rgba(240,91,108,.75); stroke: #f05b6c; stroke-width: 1; }

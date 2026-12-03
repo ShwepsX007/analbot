@@ -6,7 +6,16 @@ import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 
 export default function Header() {
-  const { hasUnseenSignals, signals, isScanning, markSignalsSeen } = useTerminal();
+  const {
+    hasUnseenSignals,
+    signals,
+    formationSignals,
+    formationSettings,
+    hasUnseenFormations,
+    isScanning,
+    markSignalsSeen,
+    markFormationsSeen,
+  } = useTerminal();
   const { exchangeLabel, streamStatus, candleStatus, tickerStatus, retry } = useMarketData();
   const [clock, setClock] = useState(() => new Date());
 
@@ -44,10 +53,16 @@ export default function Header() {
           {isScanning && <i className="nav-scanning-dot" />}
           {signals.length > 0 && <b>{signals.length}</b>}
         </NavLink>
-        <span className="nav-item nav-soon">
+        <NavLink
+          to="/formations"
+          onClick={markFormationsSeen}
+          className={({ isActive }) => `nav-item formation-nav ${isActive ? 'active' : ''} ${hasUnseenFormations ? 'has-signal' : ''}`}
+        >
+          <CandlestickChart size={16} />
           <span>Свечные формации</span>
-          <small>скоро</small>
-        </span>
+          {isScanning && formationSettings.timeframes.length > 0 && <i className="nav-scanning-dot" />}
+          {formationSignals.length > 0 && <b>{formationSignals.length}</b>}
+        </NavLink>
       </nav>
 
       <div className="header-status">

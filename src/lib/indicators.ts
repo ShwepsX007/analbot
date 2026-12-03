@@ -260,7 +260,7 @@ function buildSignal(
 }
 
 /** Count of candles whose interval has fully elapsed; the forming candle is excluded. */
-function closedCandleCount(candles: Candle[], timeframe: Timeframe): number {
+export function closedCandleCount(candles: Candle[], timeframe: Timeframe): number {
   const stepMs = getTimeframeSeconds(timeframe) * 1000;
   const now = Date.now();
   let count = 0;
@@ -311,6 +311,12 @@ export function detectDivergences(
   const closedCount = closedCandleCount(candles, timeframe);
   /** The right side of a pivot must be built from closed candles only. */
   const confirmedBefore = closedCount - 1 - strength;
+  /**
+   * Freshness: a divergence older than this many closed bars is no longer
+   * reported, so the feed never fills up with stale signals. The user setting
+   * wins; DETECTOR_DEFAULTS.freshBars is only a fallback.
+   */
+  const maxAgeBars = settings.maxSignalAgeBars > 0 ? settings.maxSignalAgeBars : config.freshBars;
 
   const candidates: { signal: DivergenceSignal; firstIndex: number; pivotType: 'high' | 'low' }[] = [];
 
@@ -330,7 +336,7 @@ export function detectDivergences(
 
       if (distance < minGap) continue;
       if (distance > config.maxPivotDistance) continue;
-      if (second.index < candles.length - config.freshBars) continue;
+      if (second.index < candles.length - 1 - maxAgeBars) continue;
       if (!rsiNearExtreme(rsi, first.index, type, config.rsiExtremeTolerance)) continue;
       if (!rsiNearExtreme(rsi, second.index, type, config.rsiExtremeTolerance)) continue;
 
@@ -382,7 +388,7 @@ export function detectDivergences(
         volumeRatio,
         distance,
         barsSinceSecond: candles.length - 1 - second.index,
-        freshBars: config.freshBars,
+        freshBars: maxAgeBars,
       });
       candidates.push({
         signal: buildSignal(coin, exchange, timeframe, found, first, second, candles, settings.rsiPeriod, volume24h, score),

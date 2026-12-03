@@ -8,6 +8,7 @@ import {
   Crosshair,
   Database,
   Gauge,
+  History,
   ListFilter,
   Play,
   Radar,
@@ -32,7 +33,9 @@ import SignalBadge, { CoinIcon, ScoreMeter } from '../components/SignalBadge';
 import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin } from '../data/coins';
+import { ageInBars, barsAgoLabel, isFreshSignal } from '../lib/signals';
 import {
+  DEFAULT_SCAN_SETTINGS,
   TIMEFRAMES,
   divergenceLabel,
   formatPrice,
@@ -67,7 +70,7 @@ function SignalResultCard({ signal, onOpen }: { signal: DivergenceSignal; onOpen
       </div>
       <div className="signal-result-type">
         <SignalBadge signal={signal} />
-        <span className={`direction-caption ${signal.direction}`}>{bullish ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{bullish ? 'Потенциальный разворот вверх' : 'Потенциальный разворот вниз'}</span>
+        <span className={`direction-caption ${signal.direction}`}>{bullish ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{barsAgoLabel(ageInBars(signal.endTime, signal.timeframe))}</span>
       </div>
       <div className="divergence-mini-chart">
         <div className="mini-chart-labels"><span>Цена</span><span>RSI</span></div>
@@ -129,17 +132,23 @@ export default function DivergencesPage() {
   const [advancedOpen, setAdvancedOpen] = useState(true);
 
   const eligibleCount = eligibleCoins.length;
+  // Stale divergences disappear from the results: only setups no older than
+  // the freshness setting stay visible.
+  const freshSignals = useMemo(
+    () => signals.filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars)),
+    [signals, settings.maxSignalAgeBars],
+  );
   const filteredSignals = useMemo(
-    () => signals.filter((signal) => {
+    () => freshSignals.filter((signal) => {
       const matchesQuery = signal.symbol.toLowerCase().includes(query.toLowerCase()) || getCoin(signal.symbol).name.toLowerCase().includes(query.toLowerCase());
       const matchesDirection = direction === 'all' || signal.direction === direction;
       return matchesQuery && matchesDirection;
     }),
-    [signals, query, direction],
+    [freshSignals, query, direction],
   );
 
-  const bullishCount = signals.filter((signal) => signal.direction === 'bullish').length;
-  const bearishCount = signals.length - bullishCount;
+  const bullishCount = freshSignals.filter((signal) => signal.direction === 'bullish').length;
+  const bearishCount = freshSignals.length - bullishCount;
   const canStart = settings.timeframes.length > 0 && (settings.regular || settings.hidden) && eligibleCount > 0 && tickerStatus !== 'error';
 
   const toggleTimeframe = (timeframe: Timeframe) => {
@@ -187,7 +196,7 @@ export default function DivergencesPage() {
         <aside className="panel scanner-settings">
           <div className="settings-heading">
             <div><span className="panel-icon purple"><SlidersHorizontal size={17} /></span><div><h2>Параметры поиска</h2><p>Настройте область сканирования</p></div></div>
-            <button className="icon-button subtle" onClick={() => updateSettings(DEFAULT_SETTINGS_RESET)} aria-label="Сбросить настройки"><RotateCcw size={15} /></button>
+            <button className="icon-button subtle" onClick={() => updateSettings(DEFAULT_SCAN_SETTINGS)} aria-label="Сбросить настройки"><RotateCcw size={15} /></button>
           </div>
 
           <div className="settings-section">
@@ -250,6 +259,21 @@ export default function DivergencesPage() {
               <span><b>Скрытая</b><small>Поиск продолжения тренда</small></span>
               <span className="type-preview hidden"><i /><i /></span>
             </button>
+          </div>
+
+          <div className="settings-section">
+            <div className="setting-label"><span><History size={14} />Свежесть сигнала</span><small>защита от опоздавших</small></div>
+            <label className="select-setting">
+              <span><b>Не старше N свечей</b><small>Только дивергенции не позже N свечей назад</small></span>
+              <select value={settings.maxSignalAgeBars} onChange={(event) => updateSettings({ maxSignalAgeBars: Number(event.target.value) })}>
+                {[3, 5, 8, 10, 15, 20, 30, 50, 100].map((age) => (
+                  <option key={age} value={age}>{age}</option>
+                ))}
+              </select>
+            </label>
+            <p className="setting-hint">
+              Второй пивот подтверждается {settings.pivotStrength} закрытыми свечами, поэтому сигналы моложе {settings.pivotStrength + 1} свечей появиться не могут.
+            </p>
           </div>
 
           <div className="advanced-settings">
@@ -321,7 +345,7 @@ export default function DivergencesPage() {
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{signals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'за последний запуск'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{freshSignals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + settings.maxSignalAgeBars + ' свечей'}</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>ослабление продавцов</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>ослабление покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>
@@ -352,6 +376,12 @@ export default function DivergencesPage() {
                 <p>Проверяем {eligibleCount} контрактов на {settings.timeframes.length} таймфреймах. Проходы идут один за другим, пока сканер включён.</p>
                 <div className="scanning-asset"><i className="scanning-pulse" />{scanMessage}</div>
               </div>
+            ) : freshSignals.length === 0 && signals.length > 0 ? (
+              <div className="scanner-empty">
+                <div className="empty-icon"><History size={24} /></div>
+                <h3>Все сигналы устарели</h3>
+                <p>Каждая найденная дивергенция старше {settings.maxSignalAgeBars} свечей. Увеличьте «Свежесть сигнала», чтобы увидеть их снова.</p>
+              </div>
             ) : signals.length > 0 ? (
               <div className="scanner-empty">
                 <div className="empty-icon"><ListFilter size={24} /></div>
@@ -376,12 +406,3 @@ export default function DivergencesPage() {
   );
 }
 
-const DEFAULT_SETTINGS_RESET = {
-  timeframes: ['15m', '1h', '4h'] as Timeframe[],
-  minVolume: 0,
-  minPivotGap: 10,
-  rsiPeriod: 14,
-  pivotStrength: 5,
-  regular: true,
-  hidden: false,
-};

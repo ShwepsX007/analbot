@@ -67,6 +67,11 @@ export interface ScanSettings {
   pivotStrength: number;
   regular: boolean;
   hidden: boolean;
+  /**
+   * Freshness filter: only divergences whose second pivot is no older than
+   * this many closed bars are reported. Keeps stale setups out of the feed.
+   */
+  maxSignalAgeBars: number;
 }
 
 export const DEFAULT_SCAN_SETTINGS: ScanSettings = {
@@ -77,7 +82,68 @@ export const DEFAULT_SCAN_SETTINGS: ScanSettings = {
   pivotStrength: 5,
   regular: true,
   hidden: false,
+  maxSignalAgeBars: 10,
 };
+
+/** Candle formation patterns the scanner knows about. */
+export type FormationPattern = 'low_sweep';
+
+/**
+ * A candle swept below the previous low (the wick pierced the level) but
+ * closed back above it, leaving the whole body inside the range.
+ */
+export interface FormationSignal {
+  id: string;
+  symbol: string;
+  exchange: ExchangeId;
+  timeframe: Timeframe;
+  pattern: FormationPattern;
+  direction: Direction;
+  /** Open time of the pattern candle that swept the level. */
+  candleTime: number;
+  /** Open time of the candle that printed the swept low. */
+  levelTime: number;
+  /** The swept level: the previous low. */
+  level: number;
+  /** Pattern candle OHLC. */
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** Wick depth below the level, in percent. */
+  sweepDepthPct: number;
+  /** ATR at detection, price units — the scale of a "meaningful" wick. */
+  atr: number;
+  /** Closed bars between the pattern candle and the latest closed candle. */
+  ageBars: number;
+  /** Honest 0–100 ranking estimate, not a probability. */
+  score: number;
+  volume24h: number;
+  detectedAt: number;
+}
+
+export interface FormationSettings {
+  timeframes: Timeframe[];
+  minVolume: number;
+  /** Freshness filter: report only formations no older than N closed bars. */
+  maxSignalAgeBars: number;
+  /** How many bars back the "previous low" level is searched. */
+  lookbackBars: number;
+}
+
+export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
+  timeframes: ['15m', '1h', '4h'],
+  minVolume: 0,
+  maxSignalAgeBars: 5,
+  lookbackBars: 20,
+};
+
+export function formationPatternLabel(pattern: FormationPattern): string {
+  switch (pattern) {
+    case 'low_sweep':
+      return 'Свек прошлого лоя';
+  }
+}
 
 export function divergenceLabel(type: DivergenceType): string {
   switch (type) {

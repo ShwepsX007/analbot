@@ -20,6 +20,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import DataErrorPanel from '../components/DataErrorPanel';
 import ExchangeBadge from '../components/ExchangeBadge';
+import FormationDetails from '../components/FormationDetails';
 import PriceChart from '../components/PriceChart';
 import SignalFeed from '../components/SignalFeed';
 import SignalBadge, { CoinIcon, ScoreMeter } from '../components/SignalBadge';
@@ -27,6 +28,7 @@ import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin, getTimeframeSeconds } from '../data/coins';
 import { getLatestRSI } from '../lib/indicators';
+import { isFreshSignal } from '../lib/signals';
 import {
   TIMEFRAMES,
   divergenceLabel,
@@ -118,6 +120,7 @@ export default function TerminalPage() {
   const {
     signals,
     selectedSignal,
+    selectedFormation,
     selectedSymbol,
     selectedTimeframe,
     selectMarket,
@@ -178,7 +181,14 @@ export default function TerminalPage() {
   const chartSignal = selectedSignal?.symbol === selectedSymbol && selectedSignal.timeframe === selectedTimeframe
     ? selectedSignal
     : null;
+  const chartFormation = selectedFormation?.symbol === selectedSymbol && selectedFormation.timeframe === selectedTimeframe
+    ? selectedFormation
+    : null;
   const chartRsiPeriod = chartSignal?.rsiPeriod ?? settings.rsiPeriod;
+  const freshSignals = useMemo(
+    () => signals.filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars)),
+    [signals, settings.maxSignalAgeBars],
+  );
 
   const secondsLeft = getTimeframeSeconds(selectedTimeframe) - Math.floor(now / 1000) % getTimeframeSeconds(selectedTimeframe);
   const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`;
@@ -252,6 +262,7 @@ export default function TerminalPage() {
               </div>
               <div className="chart-tools">
                 {chartSignal && <span className={`chart-signal-chip ${chartSignal.direction}`}><Crosshair size={13} />{divergenceLabel(chartSignal.type)}</span>}
+                {chartFormation && <span className="chart-signal-chip bullish"><Crosshair size={13} />Свек прошлого лоя</span>}
                 <span className="indicator-chip"><Layers3 size={13} />MA 7 / 25</span>
                 <span className="indicator-chip rsi">RSI {chartRsiPeriod}</span>
               </div>
@@ -276,6 +287,7 @@ export default function TerminalPage() {
                 timeframe={selectedTimeframe}
                 candles={candles}
                 signal={chartSignal}
+                formation={chartFormation}
                 rsiPeriod={chartRsiPeriod}
               />
             )}
@@ -300,11 +312,13 @@ export default function TerminalPage() {
           <div className="terminal-info-grid">
             <section className="panel insight-panel">
               <div className="section-heading">
-                <div><span className="panel-icon purple"><ScanSearch size={17} /></span><div><h2>{chartSignal ? 'Сигнал на графике' : 'Анализ формации'}</h2><p>Почему бот отметил это движение</p></div></div>
-                {chartSignal && <span className="detected-time">{timeAgo(chartSignal.detectedAt)}</span>}
+                <div><span className="panel-icon purple"><ScanSearch size={17} /></span><div><h2>{chartSignal || chartFormation ? 'Сигнал на графике' : 'Анализ формации'}</h2><p>Почему бот отметил это движение</p></div></div>
+                {(chartSignal || chartFormation) && <span className="detected-time">{timeAgo((chartSignal ?? chartFormation)!.detectedAt)}</span>}
               </div>
               {chartSignal ? (
                 <SignalDetails signal={chartSignal} onClose={clearSelectedSignal} />
+              ) : chartFormation ? (
+                <FormationDetails formation={chartFormation} onClose={clearSelectedSignal} />
               ) : (
                 <div className="no-signal-state">
                   <div className="radar-visual"><span /><span /><Radar size={30} /></div>
@@ -368,18 +382,18 @@ export default function TerminalPage() {
 
           <section className="panel recent-signals-panel">
             <div className="section-heading table-heading">
-              <div><span className="panel-icon green"><Sparkles size={17} /></span><div><h2>Найденные формации</h2><p>{signals.length > 0 ? 'Нажмите на строку, чтобы увидеть сигнал на графике' : 'Здесь появятся результаты сканирования'}</p></div></div>
+              <div><span className="panel-icon green"><Sparkles size={17} /></span><div><h2>Найденные дивергенции</h2><p>{freshSignals.length > 0 ? 'Нажмите на строку, чтобы увидеть сигнал на графике' : 'Здесь появятся результаты сканирования'}</p></div></div>
               <div className="scanner-mini-status">
                 {isScanning ? <><i className="scanning-pulse" /><span>{scanMessage}</span><b>{progress}%</b></> : <><ShieldCheck size={14} /><span>{scanMessage}</span></>}
-                {!isScanning && signals.length === 0 && <button onClick={startScan}><ScanSearch size={14} />Запустить</button>}
+                {!isScanning && freshSignals.length === 0 && <button onClick={startScan}><ScanSearch size={14} />Запустить</button>}
               </div>
             </div>
-            {signals.length > 0 ? (
+            {freshSignals.length > 0 ? (
               <div className="signals-table-wrap">
                 <table className="signals-table">
                   <thead><tr><th>Монета</th><th>Биржа</th><th>Формация</th><th>Таймфрейм</th><th>Движение цены</th><th>RSI</th><th>Оценка</th><th>Обнаружено</th><th /></tr></thead>
                   <tbody>
-                    {signals.slice(0, 8).map((signal) => {
+                    {freshSignals.slice(0, 8).map((signal) => {
                       const signalCoin = getCoin(signal.symbol);
                       return (
                         <tr key={signal.id} onClick={() => { openSignal(signal); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>

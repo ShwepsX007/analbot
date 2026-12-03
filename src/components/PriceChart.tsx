@@ -15,7 +15,7 @@ import {
 } from 'lightweight-charts';
 import { getCoin } from '../data/coins';
 import { calculateRSI, calculateSMA } from '../lib/indicators';
-import type { Candle, DivergenceSignal, Timeframe } from '../types';
+import type { Candle, DivergenceSignal, FormationSignal, Timeframe } from '../types';
 import { formatPrice } from '../types';
 
 interface PriceChartProps {
@@ -23,6 +23,7 @@ interface PriceChartProps {
   timeframe: Timeframe;
   candles: Candle[];
   signal: DivergenceSignal | null;
+  formation: FormationSignal | null;
   rsiPeriod: number;
 }
 
@@ -50,7 +51,7 @@ const toTime = (value: number) => value as Time;
 const volumeColor = (candle: Candle) =>
   candle.close >= candle.open ? 'rgba(32, 201, 151, 0.20)' : 'rgba(240, 91, 108, 0.18)';
 
-export default function PriceChart({ symbol, timeframe, candles, signal, rsiPeriod }: PriceChartProps) {
+export default function PriceChart({ symbol, timeframe, candles, signal, formation, rsiPeriod }: PriceChartProps) {
   const priceContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ChartBundle | null>(null);
@@ -258,6 +259,39 @@ export default function PriceChart({ symbol, timeframe, candles, signal, rsiPeri
       ]);
     }
 
+    if (formation) {
+      // The swept level itself: a solid line across the chart, like a
+      // horizontal support drawn by hand.
+      candleSeries.createPriceLine({
+        price: formation.level,
+        color: '#27d9ae',
+        lineWidth: 2,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: true,
+        title: 'ЛОУ',
+      });
+
+      const formationMarkers: SeriesMarker<Time>[] = [
+        {
+          time: toTime(formation.levelTime),
+          position: 'belowBar',
+          color: 'rgba(39, 217, 174, 0.55)',
+          shape: 'circle',
+          text: 'прошлый лоу',
+          size: 1,
+        },
+        {
+          time: toTime(formation.candleTime),
+          position: 'belowBar',
+          color: '#27d9ae',
+          shape: 'arrowUp',
+          text: 'Свек лоя',
+          size: 1.5,
+        },
+      ];
+      createSeriesMarkers(candleSeries, formationMarkers);
+    }
+
     const visibleRange = { from: data.length - 105, to: data.length + 5 };
     priceChart.timeScale().setVisibleLogicalRange(visibleRange);
     rsiChart.timeScale().setVisibleLogicalRange(visibleRange);
@@ -342,7 +376,7 @@ export default function PriceChart({ symbol, timeframe, candles, signal, rsiPeri
       priceChart.remove();
       rsiChart.remove();
     };
-  }, [symbol, timeframe, signal, rsiPeriod]);
+  }, [symbol, timeframe, signal, formation, rsiPeriod]);
 
   // Incremental update: live candles arriving over WebSocket never rebuild the chart.
   useEffect(() => {
