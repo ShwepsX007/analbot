@@ -1,5 +1,5 @@
 import { getTimeframeSeconds } from '../data/coins';
-import type { Timeframe } from '../types';
+import type { DivergenceSignal, FormationSettings, FormationSignal, ScanSettings, Timeframe } from '../types';
 
 /**
  * How many closed bars have passed since the candle at `timestamp` (the
@@ -28,4 +28,26 @@ export function barsAgoLabel(bars: number): string {
   if (mod10 === 1 && mod100 !== 11) return `${bars} свеча назад`;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${bars} свечи назад`;
   return `${bars} свечей назад`;
+}
+
+/**
+ * True while a divergence still matches the live scanner settings: its
+ * timeframe is selected, its type (regular/hidden) is enabled, the coin is
+ * above the minimum volume and the signal is fresh enough. Applied to the
+ * accumulated list, so toggling a setting instantly hides (and shows back)
+ * the signals it governs — everywhere, not only on one page.
+ */
+export function divergenceVisible(signal: DivergenceSignal, settings: ScanSettings, now: number = Date.now()): boolean {
+  if (!settings.timeframes.includes(signal.timeframe)) return false;
+  if (signal.kind === 'regular' ? !settings.regular : !settings.hidden) return false;
+  if (signal.volume24h < settings.minVolume) return false;
+  return isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars, now);
+}
+
+/** Same as `divergenceVisible`, for candle formations. */
+export function formationVisible(formation: FormationSignal, settings: FormationSettings, now: number = Date.now()): boolean {
+  if (!settings.timeframes.includes(formation.timeframe)) return false;
+  if (formation.pattern === 'low_sweep' ? !settings.lowSweep : !settings.highSweep) return false;
+  if (formation.volume24h < settings.minVolume) return false;
+  return isFreshSignal(formation.candleTime, formation.timeframe, settings.maxSignalAgeBars, now);
 }

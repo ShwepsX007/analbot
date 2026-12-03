@@ -28,7 +28,6 @@ import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin, getTimeframeSeconds } from '../data/coins';
 import { getLatestRSI } from '../lib/indicators';
-import { isFreshSignal } from '../lib/signals';
 import {
   TIMEFRAMES,
   divergenceLabel,
@@ -186,10 +185,6 @@ export default function TerminalPage() {
     ? selectedFormation
     : null;
   const chartRsiPeriod = chartSignal?.rsiPeriod ?? settings.rsiPeriod;
-  const freshSignals = useMemo(
-    () => signals.filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars)),
-    [signals, settings.maxSignalAgeBars],
-  );
 
   const secondsLeft = getTimeframeSeconds(selectedTimeframe) - Math.floor(now / 1000) % getTimeframeSeconds(selectedTimeframe);
   const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`;
@@ -387,18 +382,20 @@ export default function TerminalPage() {
 
           <section className="panel recent-signals-panel">
             <div className="section-heading table-heading">
-              <div><span className="panel-icon green"><Sparkles size={17} /></span><div><h2>Найденные дивергенции</h2><p>{freshSignals.length > 0 ? 'Нажмите на строку, чтобы увидеть сигнал на графике' : 'Здесь появятся результаты сканирования'}</p></div></div>
+              <div><span className="panel-icon green"><Sparkles size={17} /></span><div><h2>Найденные дивергенции</h2><p>{signals.length > 0 ? 'Нажмите на строку, чтобы увидеть сигнал на графике' : 'Здесь появятся результаты сканирования'}</p></div></div>
               <div className="scanner-mini-status">
                 {isScanning ? <><i className="scanning-pulse" /><span>{scanMessage}</span><b>{progress}%</b></> : <><ShieldCheck size={14} /><span>{scanMessage}</span></>}
-                {!isScanning && freshSignals.length === 0 && <button onClick={startScan}><ScanSearch size={14} />Запустить</button>}
+                {!isScanning && signals.length === 0 && (settings.regular || settings.hidden) && settings.timeframes.length > 0 && (
+                  <button onClick={startScan}><ScanSearch size={14} />Запустить</button>
+                )}
               </div>
             </div>
-            {freshSignals.length > 0 ? (
+            {signals.length > 0 ? (
               <div className="signals-table-wrap">
                 <table className="signals-table">
                   <thead><tr><th>Монета</th><th>Биржа</th><th>Формация</th><th>Таймфрейм</th><th>Движение цены</th><th>RSI</th><th>Оценка</th><th>Обнаружено</th><th /></tr></thead>
                   <tbody>
-                    {freshSignals.slice(0, 8).map((signal) => {
+                    {signals.slice(0, 8).map((signal) => {
                       const signalCoin = getCoin(signal.symbol);
                       return (
                         <tr key={signal.id} onClick={() => { openSignal(signal); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>

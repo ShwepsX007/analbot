@@ -33,7 +33,7 @@ import SignalBadge, { CoinIcon, ScoreMeter } from '../components/SignalBadge';
 import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin } from '../data/coins';
-import { ageInBars, barsAgoLabel, isFreshSignal } from '../lib/signals';
+import { ageInBars, barsAgoLabel } from '../lib/signals';
 import {
   DEFAULT_SCAN_SETTINGS,
   TIMEFRAMES,
@@ -132,23 +132,19 @@ export default function DivergencesPage() {
   const [advancedOpen, setAdvancedOpen] = useState(true);
 
   const eligibleCount = eligibleCoins.length;
-  // Stale divergences disappear from the results: only setups no older than
-  // the freshness setting stay visible.
-  const freshSignals = useMemo(
-    () => signals.filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars)),
-    [signals, settings.maxSignalAgeBars],
-  );
+  // `signals` from the context already respect the live settings: selected
+  // timeframes, enabled types, minimum volume and the freshness window.
   const filteredSignals = useMemo(
-    () => freshSignals.filter((signal) => {
+    () => signals.filter((signal) => {
       const matchesQuery = signal.symbol.toLowerCase().includes(query.toLowerCase()) || getCoin(signal.symbol).name.toLowerCase().includes(query.toLowerCase());
       const matchesDirection = direction === 'all' || signal.direction === direction;
       return matchesQuery && matchesDirection;
     }),
-    [freshSignals, query, direction],
+    [signals, query, direction],
   );
 
-  const bullishCount = freshSignals.filter((signal) => signal.direction === 'bullish').length;
-  const bearishCount = freshSignals.length - bullishCount;
+  const bullishCount = signals.filter((signal) => signal.direction === 'bullish').length;
+  const bearishCount = signals.length - bullishCount;
   const canStart = settings.timeframes.length > 0 && (settings.regular || settings.hidden) && eligibleCount > 0 && tickerStatus !== 'error';
 
   const toggleTimeframe = (timeframe: Timeframe) => {
@@ -345,7 +341,7 @@ export default function DivergencesPage() {
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{freshSignals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + settings.maxSignalAgeBars + ' свечей'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{signals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + settings.maxSignalAgeBars + ' свечей'}</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>ослабление продавцов</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>ослабление покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>
@@ -375,12 +371,6 @@ export default function DivergencesPage() {
                 <h3>Ищем расхождения на рынке</h3>
                 <p>Проверяем {eligibleCount} контрактов на {settings.timeframes.length} таймфреймах. Проходы идут один за другим, пока сканер включён.</p>
                 <div className="scanning-asset"><i className="scanning-pulse" />{scanMessage}</div>
-              </div>
-            ) : freshSignals.length === 0 && signals.length > 0 ? (
-              <div className="scanner-empty">
-                <div className="empty-icon"><History size={24} /></div>
-                <h3>Все сигналы устарели</h3>
-                <p>Каждая найденная дивергенция старше {settings.maxSignalAgeBars} свечей. Увеличьте «Свежесть сигнала», чтобы увидеть их снова.</p>
               </div>
             ) : signals.length > 0 ? (
               <div className="scanner-empty">

@@ -12,6 +12,7 @@ import { getExchange } from '../data/exchanges';
 import { describeError, fetchKlinesCached } from '../data/exchanges/client';
 import { detectFormations } from '../lib/candleFormations';
 import { detectDivergences } from '../lib/indicators';
+import { divergenceVisible, formationVisible } from '../lib/signals';
 import {
   DEFAULT_FORMATION_SETTINGS,
   DEFAULT_SCAN_SETTINGS,
@@ -66,6 +67,8 @@ const REQUEST_GAP_MS = 70;
 /** Pause between full passes over the whole exchange. */
 const PASS_PAUSE_MS = 4000;
 const MAX_SIGNALS = 300;
+/** Idle refresh tick: stale signals disappear from the lists without a rescan. */
+const VISIBILITY_TICK_MS = 15_000;
 
 interface Scored {
   id: string;
@@ -101,6 +104,24 @@ function divergenceScanActive(settings: ScanSettings): boolean {
 /** The formation scanner runs while at least one pattern is enabled with at least one timeframe. */
 function formationScanActive(settings: FormationSettings): boolean {
   return (settings.lowSweep || settings.highSweep) && settings.timeframes.length > 0;
+}
+
+/**
+ * Structural settings that change *what* the pass must cover. When any of
+ * them changes mid-pass, the task list is rebuilt immediately instead of
+ * waiting for the pass to finish. Sliders and numeric inputs are deliberately
+ * excluded: they only affect detection, not the task universe, and dragging
+ * them must not restart the pass over and over.
+ */
+function settingsSignature(settings: ScanSettings, formation: FormationSettings): string {
+  return JSON.stringify([
+    settings.timeframes,
+    settings.regular,
+    settings.hidden,
+    formation.timeframes,
+    formation.lowSweep,
+    formation.highSweep,
+  ]);
 }
 
 /** Timeframes the running scanner has to cover: the union of both scanners. */
@@ -281,7 +302,11 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
         if (tasks.length === 0) {
           setIsScanning(false);
-          setScanMessage('Нет контрактов для сканирования');
+          setScanMessage(
+            divActive || formActive
+              ? 'Нет контрактов для сканирования'
+              : 'Сканер выключен в настройках',
+          );
           return;
         }
 
@@ -293,10 +318,50 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
         let completed = 0;
         let foundCount = 0;
         let failed = 0;
+        let settingsChanged = false;
+        const passSignature = settingsSignature(activeSettings, activeFormation);
         const exchangeLabel = getExchange(exchange).label;
 
         for (const task of tasks) {
           if (sessionRef.current !== session) return;
+
+          // Timeframes/type toggles changed mid-pass: rebuild the task list
+          // with the new configuration right away, without a pass pause.
+          if (settingsSignature(settingsRef.current, formationSettingsRef.current) !== passSignature) {
+            settingsChanged = true;
+            break;
+          }
+
+          // Settings can change mid-pass: re-check this task against the live
+          // configuration before spending a request on it.
+          const liveSettings = settingsRef.current;
+          const liveFormation = formationSettingsRef.current;
+          if (!divergenceScanActive(liveSettings) && !formationScanActive(liveFormation)) {
+            // Both scanners were switched off — the pass is over by design.
+            setIsScanning(false);
+            setScanMessage('Сканер выключен в настройках');
+            return;
+          }
+          const liveVolume = tickersRef.current[task.coin.base]?.volume24h ?? 0;
+          const runDivergence =
+            task.runDivergence &&
+            divergenceScanActive(liveSettings) &&
+            liveSettings.timeframes.includes(task.timeframe) &&
+            liveVolume >= liveSettings.minVolume;
+          const runFormation =
+            task.runFormation &&
+            formationScanActive(liveFormation) &&
+            liveFormation.timeframes.includes(task.timeframe) &&
+            liveVolume >= liveFormation.minVolume;
+
+          if (!runDivergence && !runFormation) {
+            // Disabled mid-pass: skip without a request, keep progress moving.
+            completed += 1;
+            setScannedCount(completed);
+            setProgress(Math.round((completed / tasks.length) * 100));
+            continue;
+          }
+
           setScanMessage(`Проход ${passNumber} · ${task.coin.base}/USDT · ${task.timeframe.toUpperCase()} · ${exchangeLabel}`);
           await wait(REQUEST_GAP_MS);
           if (sessionRef.current !== session) return;
@@ -312,16 +377,16 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
           if (candles) {
             const volume24h = tickersRef.current[task.coin.base]?.volume24h ?? 0;
-            if (task.runDivergence) {
-              const found = detectDivergences(task.coin, task.timeframe, candles, activeSettings, exchange, volume24h);
+            if (runDivergence) {
+              const found = detectDivergences(task.coin, task.timeframe, candles, liveSettings, exchange, volume24h);
               if (found.length > 0) {
                 foundCount += found.length;
                 setSignals((current) => mergeSignals(current, found));
                 setHasUnseenSignals(true);
               }
             }
-            if (task.runFormation) {
-              const found = detectFormations(task.coin, task.timeframe, candles, activeFormation, exchange, volume24h);
+            if (runFormation) {
+              const found = detectFormations(task.coin, task.timeframe, candles, liveFormation, exchange, volume24h);
               if (found.length > 0) {
                 foundCount += found.length;
                 setFormationSignals((current) => mergeFormations(current, found));
@@ -336,6 +401,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
         }
 
         if (sessionRef.current !== session) return;
+        if (settingsChanged) {
+          // Jump straight to the next pass built from the new settings.
+          continue;
+        }
         setScanMessage(
           failed === tasks.length
             ? `Проход ${passNumber} · данные биржи недоступны`
@@ -400,14 +469,37 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
   const totalChecks = isScanning ? scanTotal : estimatedChecks;
 
+  // Idle tick so the freshness window keeps expiring even between passes.
+  const [visibilityTick, setVisibilityTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setVisibilityTick((value) => value + 1), VISIBILITY_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  /**
+   * The lists every consumer sees: only signals that match the live scanner
+   * settings (timeframe, type/pattern toggle, minimum volume, freshness).
+   * Turning a timeframe or toggle off hides its signals immediately; turning
+   * it back on brings the still-fresh ones back without a rescan.
+   */
+  const visibleSignals = useMemo(
+    () => signals.filter((signal) => divergenceVisible(signal, settings)),
+    // visibilityTick re-evaluates Date.now() inside the filter on the idle timer.
+    [signals, settings, visibilityTick],
+  );
+  const visibleFormations = useMemo(
+    () => formationSignals.filter((formation) => formationVisible(formation, formationSettings)),
+    [formationSignals, formationSettings, visibilityTick],
+  );
+
   const value = useMemo(
     () => ({
       settings,
       updateSettings,
-      signals,
+      signals: visibleSignals,
       formationSettings,
       updateFormationSettings,
-      formationSignals,
+      formationSignals: visibleFormations,
       isScanning,
       progress,
       scanMessage,
@@ -437,10 +529,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     [
       settings,
       updateSettings,
-      signals,
+      visibleSignals,
       formationSettings,
       updateFormationSettings,
-      formationSignals,
+      visibleFormations,
       isScanning,
       progress,
       scanMessage,

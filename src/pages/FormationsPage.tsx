@@ -31,7 +31,7 @@ import { CoinIcon, ScoreMeter } from '../components/SignalBadge';
 import { useMarketData } from '../context/MarketDataContext';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin } from '../data/coins';
-import { ageInBars, barsAgoLabel, isFreshSignal } from '../lib/signals';
+import { ageInBars, barsAgoLabel } from '../lib/signals';
 import {
   DEFAULT_FORMATION_SETTINGS,
   TIMEFRAMES,
@@ -160,24 +160,20 @@ export default function FormationsPage() {
 
   const eligibleCount = eligibleFormationCoins.length;
 
-  // Only formations inside the freshness window are shown: no stale setups.
-  const freshFormations = useMemo(
-    () => formationSignals.filter((formation) => isFreshSignal(formation.candleTime, formation.timeframe, formationSettings.maxSignalAgeBars)),
-    [formationSignals, formationSettings.maxSignalAgeBars],
-  );
-
+  // `formationSignals` from the context already respect the live settings:
+  // selected timeframes, enabled patterns, minimum volume and freshness.
   const filteredFormations = useMemo(
-    () => freshFormations.filter((formation) => {
+    () => formationSignals.filter((formation) => {
       const needle = query.toLowerCase();
       if (!needle) return true;
       const coin = getCoin(formation.symbol);
       return formation.symbol.toLowerCase().includes(needle) || coin.name.toLowerCase().includes(needle);
     }),
-    [freshFormations, query],
+    [formationSignals, query],
   );
 
-  const bullishCount = freshFormations.filter((formation) => formation.direction === 'bullish').length;
-  const bearishCount = freshFormations.length - bullishCount;
+  const bullishCount = formationSignals.filter((formation) => formation.direction === 'bullish').length;
+  const bearishCount = formationSignals.length - bullishCount;
 
   const canStart =
     (formationSettings.lowSweep || formationSettings.highSweep) &&
@@ -364,7 +360,7 @@ export default function FormationsPage() {
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{freshFormations.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + formationSettings.maxSignalAgeBars + ' свечей'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{formationSignals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + formationSettings.maxSignalAgeBars + ' свечей'}</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>свипы лоу · отказ продавцов</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>свипы хая · отказ покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>

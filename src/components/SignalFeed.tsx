@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import ExchangeBadge from './ExchangeBadge';
 import { useTerminal } from '../context/TerminalContext';
 import { getCoin } from '../data/coins';
-import { ageInBars, barsAgoLabel, isFreshSignal } from '../lib/signals';
+import { ageInBars, barsAgoLabel } from '../lib/signals';
 import { formationPatternLabel, formatPrice, type DivergenceSignal, type FormationSignal } from '../types';
 import { CoinIcon } from './SignalBadge';
 
@@ -87,8 +87,6 @@ function FormationFeedSignal({ formation, selected, onOpen }: { formation: Forma
 export default function SignalFeed() {
   const navigate = useNavigate();
   const {
-    settings,
-    formationSettings,
     signals,
     formationSignals,
     selectedSignal,
@@ -108,20 +106,16 @@ export default function SignalFeed() {
   } = useTerminal();
   const [activeTab, setActiveTab] = useState<FeedTab>('divergences');
 
+  // The context lists already respect the live scanner settings
+  // (timeframes, types, volume, freshness) — here we only order them.
   const feedSignals = useMemo(
-    () =>
-      signals
-        .filter((signal) => isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars))
-        .sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
-    [signals, settings.maxSignalAgeBars],
+    () => [...signals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
+    [signals],
   );
 
   const feedFormations = useMemo(
-    () =>
-      formationSignals
-        .filter((formation) => isFreshSignal(formation.candleTime, formation.timeframe, formationSettings.maxSignalAgeBars))
-        .sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
-    [formationSignals, formationSettings.maxSignalAgeBars],
+    () => [...formationSignals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
+    [formationSignals],
   );
 
   const openOnChart = (signal: DivergenceSignal) => {
