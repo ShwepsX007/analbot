@@ -5,6 +5,7 @@ import type {
   FormationPattern,
   FormationSettings,
   FormationSignal,
+  ImbalanceSettings,
   Timeframe,
 } from '../types';
 import { calculateATR, closedCandleCount } from './indicators';
@@ -65,7 +66,7 @@ export function detectFormations(
   const maxAge = Math.max(1, Math.round(settings.maxSignalAgeBars));
   const wantLow = settings.lowSweep;
   const wantHigh = settings.highSweep;
-  if (!wantLow && !wantHigh && !settings.imbalance50) return [];
+  if (!wantLow && !wantHigh) return [];
 
   const closedCount = closedCandleCount(candles, timeframe);
   if (closedCount < 2) return [];
@@ -179,11 +180,6 @@ export function detectFormations(
     perPatternCount.set(candidate.pattern, count + 1);
   }
 
-  // The imbalance scanner shares the same candle fetch but has its own rules.
-  if (settings.imbalance50) {
-    signals.push(...detectImbalance50(coin, timeframe, candles, settings, exchange, volume24h));
-  }
-
   return signals;
 }
 export interface ImbalanceTuning {
@@ -214,43 +210,46 @@ interface ImbalanceSetup {
   legHigh: number;
   fib: number;
   direction: 'bullish' | 'bearish';
+  /** Index of the move extreme (high for bullish, low for bearish). */
+  extremeIndex: number;
+  /** Closed bars between the move extreme and the latest closed candle. */
+  ageBars: number;
 }
 
 /**
- * «Имбаланс 50%»: an unfilled imbalance — a wide gap left by an impulse
- * candle between the wick of the previous and the wick of the next candle
- * (a three-candle fair-value gap) — that sits in the 50% Fibonacci
- * retracement zone of the move it belongs to.
+ * «Имбаланс 50%» — a standalone scanner for UNFILLED imbalances that sit in
+ * the 50% Fibonacci zone of the move they belong to.
  *
- * Conditions, all on closed candles inside the last `imbalanceLookback` bars:
+ * Conditions, all on closed candles inside the last `lookbackBars` bars:
  * 1. the gap: `low[i+1] > high[i-1]` (bullish) or `high[i+1] < low[i-1]`
- *    (bearish), at least `minGapAtr` ATRs tall;
- * 2. the move: the swing low/high before the impulse and the swing
- *    high/low after it, at least `minLegAtr` ATRs long;
- * 3. the 50% level of the move, `(legLow + legHigh) / 2`, lies inside the
- *    gap zone;
- * 4. price has left the zone and closed back inside it — the current price
- *    is returning to the imbalance right at the 50% confluence.
+ *    (bearish) around the impulse candle `i` — a wide gap between the wicks
+ *    of the candle before and the candle after the impulse;
+ * 2. the move: the swing extreme before the impulse and the move extreme
+ *    after it, at least `minLegAtr` ATRs long;
+ * 3. the 50% level `(legLow + legHigh) / 2` lies inside the gap zone;
+ * 4. the zone is still UNFILLED — no candle after the gap has traded back
+ *    into it (a filled imbalance is worked out and no longer reported);
+ * 5. «не позже N свечей»: fewer than `maxSignalAgeBars` closed bars have
+ *    passed since the move extreme (the high of a bullish move, the low of
+ *    a bearish one). At exactly N bars the signal is hidden.
  */
 export function detectImbalance50(
   coin: Coin,
   timeframe: Timeframe,
   candles: Candle[],
-  settings: FormationSettings,
+  settings: ImbalanceSettings,
   exchange: ExchangeId,
   volume24h: number,
   tuning: Partial<ImbalanceTuning> = {},
 ): FormationSignal[] {
   const config: ImbalanceTuning = { ...IMBALANCE_DEFAULTS, ...tuning };
-  if (!settings.imbalance50) return [];
-
-  const window = Math.max(6, Math.round(settings.imbalanceLookback));
+  const windowBars = Math.max(6, Math.round(settings.lookbackBars));
   const maxAge = Math.max(1, Math.round(settings.maxSignalAgeBars));
   const closedCount = closedCandleCount(candles, timeframe);
   if (closedCount < 6) return [];
 
   const last = closedCount - 1;
-  const windowStart = Math.max(0, last - window + 1);
+  const windowStart = Math.max(0, last - windowBars + 1);
 
   const atr = calculateATR(candles, ATR_PERIOD);
   const lastAtr = [...atr].reverse().find((value) => value !== null) ?? null;
@@ -263,135 +262,137 @@ export function detectImbalance50(
   const previousVolume = candles.slice(-60, -20).reduce((sum, candle) => sum + candle.volume, 0) / 40;
   const volumeRatio = previousVolume > 0 ? recentVolume / previousVolume : 1;
 
-  // 1–3: collect the valid setups inside the search window.
+  // 1–3, 5: collect the setups inside the search window.
   const setups: ImbalanceSetup[] = [];
   for (let i = windowStart + 1; i <= last - 1; i += 1) {
     const before = candles[i - 1];
     const after = candles[i + 1];
 
-    let legLow = Number.POSITIVE_INFINITY;
-    let legHigh = Number.NEGATIVE_INFINITY;
-    for (let j = windowStart; j <= i - 1; j += 1) legLow = Math.min(legLow, candles[j].low);
-    for (let j = i + 1; j <= last; j += 1) legHigh = Math.max(legHigh, candles[j].high);
-    if (!Number.isFinite(legLow) || !Number.isFinite(legHigh)) continue;
+    // Move extremes after the impulse: the high for a bullish move, the low
+    // for a bearish one. They also anchor the «не позже N свечей» rule.
+    let highIndex = i;
+    let lowIndex = i;
+    for (let j = i + 1; j <= last; j += 1) {
+      if (candles[j].high > candles[highIndex].high) highIndex = j;
+      if (candles[j].low < candles[lowIndex].low) lowIndex = j;
+    }
 
     // Bullish imbalance: the gap between the previous high and the next low.
     if (after.low > before.high && after.low - before.high >= minGap) {
-      const fib = (legLow + legHigh) / 2;
-      if (legHigh - legLow >= minLeg && fib >= before.high && fib <= after.low) {
-        setups.push({
-          zoneLow: before.high,
-          zoneHigh: after.low,
-          impulseIndex: i,
-          legLow,
-          legHigh,
-          fib,
-          direction: 'bullish',
-        });
+      let legLow = Number.POSITIVE_INFINITY;
+      for (let j = windowStart; j <= i - 1; j += 1) legLow = Math.min(legLow, candles[j].low);
+      const legHigh = candles[highIndex].high;
+      if (Number.isFinite(legLow) && legHigh - legLow >= minLeg) {
+        const fib = (legLow + legHigh) / 2;
+        if (fib >= before.high && fib <= after.low) {
+          // Unfilled: nothing after the gap traded back into the zone.
+          let filled = false;
+          for (let j = i + 2; j <= last; j += 1) {
+            if (candles[j].low <= after.low) { filled = true; break; }
+          }
+          const ageBars = last - highIndex;
+          if (!filled && ageBars < maxAge) {
+            setups.push({
+              zoneLow: before.high,
+              zoneHigh: after.low,
+              impulseIndex: i,
+              legLow,
+              legHigh,
+              fib,
+              direction: 'bullish',
+              extremeIndex: highIndex,
+              ageBars,
+            });
+          }
+        }
       }
     }
 
     // Bearish imbalance: the gap between the previous low and the next high.
     if (after.high < before.low && before.low - after.high >= minGap) {
-      // Mirror leg: the swing high before the impulse, the swing low after it.
-      let bearLegHigh = Number.NEGATIVE_INFINITY;
-      let bearLegLow = Number.POSITIVE_INFINITY;
-      for (let j = windowStart; j <= i - 1; j += 1) bearLegHigh = Math.max(bearLegHigh, candles[j].high);
-      for (let j = i + 1; j <= last; j += 1) bearLegLow = Math.min(bearLegLow, candles[j].low);
-      if (!Number.isFinite(bearLegHigh) || !Number.isFinite(bearLegLow)) continue;
-      const fib = (bearLegLow + bearLegHigh) / 2;
-      if (bearLegHigh - bearLegLow >= minLeg && fib >= after.high && fib <= before.low) {
-        setups.push({
-          zoneLow: after.high,
-          zoneHigh: before.low,
-          impulseIndex: i,
-          legLow: bearLegLow,
-          legHigh: bearLegHigh,
-          fib,
-          direction: 'bearish',
-        });
+      let legHigh = Number.NEGATIVE_INFINITY;
+      for (let j = windowStart; j <= i - 1; j += 1) legHigh = Math.max(legHigh, candles[j].high);
+      const legLow = candles[lowIndex].low;
+      if (Number.isFinite(legHigh) && legHigh - legLow >= minLeg) {
+        const fib = (legLow + legHigh) / 2;
+        if (fib >= after.high && fib <= before.low) {
+          let filled = false;
+          for (let j = i + 2; j <= last; j += 1) {
+            if (candles[j].high >= before.low) { filled = true; break; }
+          }
+          const ageBars = last - lowIndex;
+          if (!filled && ageBars < maxAge) {
+            setups.push({
+              zoneLow: after.high,
+              zoneHigh: before.low,
+              impulseIndex: i,
+              legLow,
+              legHigh,
+              fib,
+              direction: 'bearish',
+              extremeIndex: lowIndex,
+              ageBars,
+            });
+          }
+        }
       }
     }
   }
   if (setups.length === 0) return [];
 
-  // 4: the signal candle — the newest closed bar whose close returned inside
-  // the zone after price had left it. Scan from the newest bar backwards.
+  // Newest impulses first; collapse a cluster of nearby gaps and cap the list.
+  setups.sort((a, b) => b.impulseIndex - a.impulseIndex);
   const signals: FormationSignal[] = [];
-  let lastAcceptedIndex = Number.POSITIVE_INFINITY;
+  let lastImpulse = Number.POSITIVE_INFINITY;
 
-  for (let k = last; k >= windowStart; k -= 1) {
-    const ageBars = last - k;
-    if (ageBars > maxAge) break;
-    if (lastAcceptedIndex - k < config.minSignalGapBars) continue;
+  for (const setup of setups) {
     if (signals.length >= config.maxSignals) break;
+    if (lastImpulse - setup.impulseIndex < config.minSignalGapBars) continue;
 
-    const close = candles[k].close;
-    // Among the setups matching this bar, prefer the most recent impulse.
-    let best: ImbalanceSetup | null = null;
-    for (const setup of setups) {
-      if (close < setup.zoneLow || close > setup.zoneHigh) continue;
-      if (k <= setup.impulseIndex + 1) continue;
-
-      // Price must have left the zone before returning to it.
-      let left = false;
-      if (setup.direction === 'bullish') {
-        for (let j = setup.impulseIndex + 1; j <= k - 1; j += 1) {
-          if (candles[j].high > setup.zoneHigh) { left = true; break; }
-        }
-      } else {
-        for (let j = setup.impulseIndex + 1; j <= k - 1; j += 1) {
-          if (candles[j].low < setup.zoneLow) { left = true; break; }
-        }
-      }
-      if (!left) continue;
-      if (!best || setup.impulseIndex > best.impulseIndex) best = setup;
-    }
-    if (!best) continue;
-
-    const candle = candles[k];
-    const gap = best.zoneHigh - best.zoneLow;
-    const leg = best.legHigh - best.legLow;
-    const confluence = clamp01(1 - Math.abs(close - best.fib) / (leg / 2 || 1));
+    const extreme = candles[setup.extremeIndex];
+    const gap = setup.zoneHigh - setup.zoneLow;
+    const leg = setup.legHigh - setup.legLow;
     const gapScore = clamp01(gap / atrPrice / 0.5);
+    const legScore = clamp01(leg / atrPrice / 3);
+    const freshScore = clamp01(1 - setup.ageBars / maxAge);
 
     const score = Math.round(
       clamp01(
-        confluence * 0.35 +
-          gapScore * 0.3 +
-          clamp01(1 - ageBars / maxAge) * 0.2 +
+        gapScore * 0.3 +
+          freshScore * 0.3 +
+          legScore * 0.25 +
           clamp01((volumeRatio - 0.9) / 0.8) * 0.15,
       ) * 100,
     );
 
     signals.push({
-      id: `${exchange}-${coin.symbol}-${timeframe}-imbalance_50-${candle.time}`,
+      id: `${exchange}-${coin.symbol}-${timeframe}-imbalance_50-${candles[setup.impulseIndex].time}`,
       symbol: coin.symbol,
       exchange,
       timeframe,
       pattern: 'imbalance_50',
-      direction: best.direction,
-      candleTime: candle.time,
-      levelTime: candles[best.impulseIndex].time,
-      level: best.fib,
-      open: candle.open,
-      high: candle.high,
-      low: candle.low,
-      close,
-      sweepDepthPct: best.fib > 0 ? (gap / best.fib) * 100 : 0,
-      zoneLow: best.zoneLow,
-      zoneHigh: best.zoneHigh,
-      fibLevel: best.fib,
-      legLow: best.legLow,
-      legHigh: best.legHigh,
+      direction: setup.direction,
+      candleTime: extreme.time,
+      levelTime: candles[setup.impulseIndex].time,
+      level: setup.fib,
+      open: extreme.open,
+      high: extreme.high,
+      low: extreme.low,
+      close: extreme.close,
+      sweepDepthPct: setup.fib > 0 ? (gap / setup.fib) * 100 : 0,
+      zoneLow: setup.zoneLow,
+      zoneHigh: setup.zoneHigh,
+      fibLevel: setup.fib,
+      legLow: setup.legLow,
+      legHigh: setup.legHigh,
       atr: atrPrice,
-      ageBars,
+      ageBars: setup.ageBars,
       score,
       volume24h,
       detectedAt: Date.now(),
     });
 
-    lastAcceptedIndex = k;
+    lastImpulse = setup.impulseIndex;
   }
 
   return signals;

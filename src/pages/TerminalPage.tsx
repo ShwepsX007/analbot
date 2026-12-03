@@ -129,7 +129,7 @@ export default function TerminalPage() {
     isScanning,
     progress,
     scanMessage,
-    startScan,
+    startAllScanners,
     settings,
   } = useTerminal();
   const {
@@ -386,7 +386,7 @@ export default function TerminalPage() {
               <div className="scanner-mini-status">
                 {isScanning ? <><i className="scanning-pulse" /><span>{scanMessage}</span><b>{progress}%</b></> : <><ShieldCheck size={14} /><span>{scanMessage}</span></>}
                 {!isScanning && signals.length === 0 && (settings.regular || settings.hidden) && settings.timeframes.length > 0 && (
-                  <button onClick={startScan}><ScanSearch size={14} />Запустить</button>
+                  <button onClick={startAllScanners}><ScanSearch size={14} />Запустить</button>
                 )}
               </div>
             </div>

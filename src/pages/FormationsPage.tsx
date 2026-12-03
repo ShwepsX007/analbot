@@ -49,60 +49,6 @@ function timeAgo(timestamp: number): string {
   return `${Math.floor(minutes / 60)} ч назад`;
 }
 
-/** Schematic of the imbalance: the gap zone, the 50% level inside it and the close returning. */
-function ImbalanceMiniChart({ formation }: { formation: FormationSignal }) {
-  const bullish = formation.direction === 'bullish';
-  const side = bullish ? 'bull' : 'bear';
-  const zoneLow = formation.zoneLow ?? formation.level;
-  const zoneHigh = formation.zoneHigh ?? formation.level;
-  const legLow = formation.legLow ?? Math.min(zoneLow, formation.low);
-  const legHigh = formation.legHigh ?? Math.max(zoneHigh, formation.high);
-  const top = Math.max(legHigh, formation.high);
-  const bottom = Math.min(legLow, formation.low);
-  const pad = (top - bottom) * 0.08 || top * 0.001 || 1;
-  const max = top + pad;
-  const min = bottom - pad;
-  const y = (price: number) => 8 + ((max - price) / (max - min)) * 72;
-
-  const zoneTopY = y(zoneHigh);
-  const zoneBottomY = y(zoneLow);
-  const fibY = y(formation.fibLevel ?? formation.level);
-  const candleX = 168;
-
-  return (
-    <div className="formation-mini-chart">
-      <div className="mini-chart-labels">
-        <span>Зона имбаланса</span>
-        <span>Цена вернулась к 50%</span>
-      </div>
-      <svg viewBox="0 0 260 88" preserveAspectRatio="none" aria-hidden="true">
-        {/* The move extremes and the gap zone between the wicks. */}
-        <line x1="4" x2="256" y1={y(legHigh)} y2={y(legHigh)} className="leg-bound-line" />
-        <line x1="4" x2="256" y1={y(legLow)} y2={y(legLow)} className="leg-bound-line" />
-        <rect x="4" y={zoneTopY} width="252" height={Math.max(2, zoneBottomY - zoneTopY)} className={`imbalance-zone ${side}`} />
-        <line x1="4" x2="256" y1={zoneTopY} y2={zoneTopY} className={`sweep-level-line ${side}`} />
-        <line x1="4" x2="256" y1={zoneBottomY} y2={zoneBottomY} className={`sweep-level-line ${side}`} />
-        {/* The 50% Fibonacci level of the move. */}
-        <line x1="4" x2={candleX} y1={fibY} y2={fibY} className={`fib-50-line ${side}`} />
-        <line x1={candleX} x2={candleX} y1={y(formation.high)} y2={y(formation.low)} className="sweep-wick" />
-        <rect
-          x={candleX - 11}
-          y={y(Math.max(formation.open, formation.close))}
-          width={22}
-          height={Math.max(2, y(Math.min(formation.open, formation.close)) - y(Math.max(formation.open, formation.close)))}
-          rx={1.5}
-          className={`sweep-body ${formation.close >= formation.open ? 'up' : 'down'}`}
-        />
-      </svg>
-      <div className="mini-chart-values">
-        <span>Fib 50% <b>{formatPrice(formation.fibLevel ?? formation.level)}</b></span>
-        <span>Зона <b className={bullish ? 'text-green' : 'text-red'}>{formatPrice(zoneLow)}–{formatPrice(zoneHigh)}</b></span>
-        <span>Закрытие <b>{formatPrice(formation.close)}</b></span>
-      </div>
-    </div>
-  );
-}
-
 /** Schematic of the sweep: the level, the piercing wick and the body back inside. */
 function FormationMiniChart({ formation }: { formation: FormationSignal }) {
   const bullish = formation.direction === 'bullish';
@@ -180,9 +126,7 @@ function FormationResultCard({ formation, onOpen }: { formation: FormationSignal
         </span>
         <span className="age-chip">{barsAgoLabel(ageInBars(formation.candleTime, formation.timeframe))}</span>
       </div>
-      {formation.pattern === 'imbalance_50'
-        ? <ImbalanceMiniChart formation={formation} />
-        : <FormationMiniChart formation={formation} />}
+      <FormationMiniChart formation={formation} />
       <div className="signal-result-footer">
         <div><span>Оценка сигнала</span><ScoreMeter value={formation.score} /></div>
         <button className="open-chart-button" onClick={(event) => { event.stopPropagation(); onOpen(); }}><Crosshair size={14} />На график</button>
@@ -197,7 +141,7 @@ export default function FormationsPage() {
     formationSettings,
     updateFormationSettings,
     formationSignals,
-    isScanning,
+    formationRunning,
     progress,
     scanMessage,
     scanError,
@@ -205,8 +149,8 @@ export default function FormationsPage() {
     totalChecks,
     pass,
     eligibleFormationCoins,
-    startScan,
-    stopScan,
+    startFormationScan,
+    stopFormationScan,
     clearFormations,
     openFormation,
   } = useTerminal();
@@ -232,7 +176,7 @@ export default function FormationsPage() {
   const bearishCount = formationSignals.length - bullishCount;
 
   const canStart =
-    (formationSettings.lowSweep || formationSettings.highSweep || formationSettings.imbalance50) &&
+    (formationSettings.lowSweep || formationSettings.highSweep) &&
     formationSettings.timeframes.length > 0 &&
     eligibleCount > 0 &&
     tickerStatus !== 'error';
@@ -263,8 +207,8 @@ export default function FormationsPage() {
           <div className="intro-status">
             <span className={`status-dot ${tickerStatus === 'error' ? 'offline' : ''}`} />
             <div>
-              <b>Сканер {isScanning ? 'работает' : 'готов'}</b>
-              <small>{isScanning ? scanMessage : `${exchangeLabel} · ${eligibleCount} контрактов · фьючерсы USDT`}</small>
+              <b>Сканер {formationRunning ? 'работает' : 'готов'}</b>
+              <small>{formationRunning ? scanMessage : `${exchangeLabel} · ${eligibleCount} контрактов · фьючерсы USDT`}</small>
             </div>
           </div>
         </div>
@@ -345,11 +289,6 @@ export default function FormationsPage() {
               <span><b>Свек прошлого хая</b><small>Фитиль проколол хай, тело закрылось ниже</small></span>
               <span className="type-preview sweep-high"><i /><i /></span>
             </button>
-            <button className={`type-toggle ${formationSettings.imbalance50 ? 'enabled' : ''}`} onClick={() => updateFormationSettings({ imbalance50: !formationSettings.imbalance50 })}>
-              <span className="toggle-check">{formationSettings.imbalance50 && <Check size={13} />}</span>
-              <span><b>Имбаланс 50%</b><small>Незакрытый разрыв между фитилями вокруг импульса; цена вернулась к 50% движения</small></span>
-              <span className="type-preview imbalance"><i /><i /><i /></span>
-            </button>
           </div>
 
           <div className="advanced-settings">
@@ -369,19 +308,8 @@ export default function FormationsPage() {
                     ))}
                   </select>
                 </label>
-                <label className="select-setting">
-                  <span><b>Окно поиска имбаланса</b><small>Минимальное количество свечей для поиска движения</small></span>
-                  <select
-                    value={formationSettings.imbalanceLookback}
-                    onChange={(event) => updateFormationSettings({ imbalanceLookback: Number(event.target.value) })}
-                  >
-                    {[20, 40, 60, 100, 200].map((bars) => (
-                      <option key={bars} value={bars}>{bars}</option>
-                    ))}
-                  </select>
-                </label>
                 <p className="setting-hint">
-                  Уровень свипа — всегда лоу или хай свечи, непосредственно предыдущей перед сигнальной. Имбаланс ищется в последних N свечах: разрыв между фитилями свечи до и после импульса должен лежать внутри 50% коррекции движения.
+                  Уровень — всегда лоу или хай свечи, непосредственно предыдущей перед сигнальной.
                 </p>
               </div>
             )}
@@ -396,11 +324,11 @@ export default function FormationsPage() {
           </div>
 
           <button
-            className={`scan-button ${isScanning ? 'scanning' : ''}`}
-            onClick={isScanning ? stopScan : startScan}
-            disabled={!isScanning && !canStart}
+            className={`scan-button ${formationRunning ? 'scanning' : ''}`}
+            onClick={formationRunning ? stopFormationScan : startFormationScan}
+            disabled={!formationRunning && !canStart}
           >
-            {isScanning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
+            {formationRunning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
           </button>
           {!canStart && (
             <p className="settings-warning">
@@ -411,20 +339,20 @@ export default function FormationsPage() {
                   : 'Выберите хотя бы один таймфрейм и тип формации.'}
             </p>
           )}
-          {scanError && !isScanning && <p className="settings-warning error">{scanError}</p>}
+          {scanError && !formationRunning && <p className="settings-warning error">{scanError}</p>}
 
-          {(isScanning || progress > 0) && (
+          {(formationRunning || progress > 0) && (
             <div className="scan-progress-block">
-              <div className="scan-progress-label"><span><i className={isScanning ? 'scanning-pulse' : 'done-dot'} />{scanMessage}</span><b>{progress}%</b></div>
+              <div className="scan-progress-label"><span><i className={formationRunning ? 'scanning-pulse' : 'done-dot'} />{scanMessage}</span><b>{progress}%</b></div>
               <div className="scan-progress-track"><i style={{ width: `${progress}%` }} /></div>
-              <small>Проход {pass} · проверено {scannedCount} из {totalChecks}{isScanning ? ' · фоновый режим' : ''}</small>
+              <small>Проход {pass} · проверено {scannedCount} из {totalChecks}{formationRunning ? ' · фоновый режим' : ''}</small>
             </div>
           )}
         </aside>
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{formationSignals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + formationSettings.maxSignalAgeBars + ' свечей'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{formationSignals.length}</strong></div><small>{formationRunning ? 'поиск продолжается' : 'не старше ' + formationSettings.maxSignalAgeBars + ' свечей'}</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>свипы лоу · отказ продавцов</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>свипы хая · отказ покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>
@@ -443,7 +371,7 @@ export default function FormationsPage() {
               <div className="signal-results-grid">
                 {filteredFormations.map((formation) => <FormationResultCard key={formation.id} formation={formation} onOpen={() => openOnChart(formation)} />)}
               </div>
-            ) : isScanning && formationSignals.length === 0 ? (
+            ) : formationRunning && formationSignals.length === 0 ? (
               <div className="scanner-empty scanning-empty">
                 <div className="scanner-radar"><span /><span /><Radar size={34} /></div>
                 <h3>Ищем свипы уровней</h3>

@@ -113,7 +113,7 @@ export default function DivergencesPage() {
     settings,
     updateSettings,
     signals,
-    isScanning,
+    divergenceRunning,
     progress,
     scanMessage,
     scanError,
@@ -121,8 +121,8 @@ export default function DivergencesPage() {
     totalChecks,
     pass,
     eligibleCoins,
-    startScan,
-    stopScan,
+    startDivergenceScan,
+    stopDivergenceScan,
     clearSignals,
     openSignal,
   } = useTerminal();
@@ -173,8 +173,8 @@ export default function DivergencesPage() {
           <div className="intro-status">
             <span className={`status-dot ${tickerStatus === 'error' ? 'offline' : ''}`} />
             <div>
-              <b>Сканер {isScanning ? 'работает' : 'готов'}</b>
-              <small>{isScanning ? scanMessage : `${exchangeLabel} · ${eligibleCount} контрактов · фьючерсы USDT`}</small>
+              <b>Сканер {divergenceRunning ? 'работает' : 'готов'}</b>
+              <small>{divergenceRunning ? scanMessage : `${exchangeLabel} · ${eligibleCount} контрактов · фьючерсы USDT`}</small>
             </div>
           </div>
         </div>
@@ -313,11 +313,11 @@ export default function DivergencesPage() {
           </div>
 
           <button
-            className={`scan-button ${isScanning ? 'scanning' : ''}`}
-            onClick={isScanning ? stopScan : startScan}
-            disabled={!isScanning && !canStart}
+            className={`scan-button ${divergenceRunning ? 'scanning' : ''}`}
+            onClick={divergenceRunning ? stopDivergenceScan : startDivergenceScan}
+            disabled={!divergenceRunning && !canStart}
           >
-            {isScanning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
+            {divergenceRunning ? <><Square size={15} fill="currentColor" />Остановить поиск</> : <><Play size={16} fill="currentColor" />Пуск поиска<Zap size={15} /></>}
           </button>
           {!canStart && (
             <p className="settings-warning">
@@ -328,20 +328,20 @@ export default function DivergencesPage() {
                   : 'Выберите хотя бы один таймфрейм и тип дивергенции.'}
             </p>
           )}
-          {scanError && !isScanning && <p className="settings-warning error">{scanError}</p>}
+          {scanError && !divergenceRunning && <p className="settings-warning error">{scanError}</p>}
 
-          {(isScanning || progress > 0) && (
+          {(divergenceRunning || progress > 0) && (
             <div className="scan-progress-block">
-              <div className="scan-progress-label"><span><i className={isScanning ? 'scanning-pulse' : 'done-dot'} />{scanMessage}</span><b>{progress}%</b></div>
+              <div className="scan-progress-label"><span><i className={divergenceRunning ? 'scanning-pulse' : 'done-dot'} />{scanMessage}</span><b>{progress}%</b></div>
               <div className="scan-progress-track"><i style={{ width: `${progress}%` }} /></div>
-              <small>Проход {pass} · проверено {scannedCount} из {totalChecks}{isScanning ? ' · фоновый режим' : ''}</small>
+              <small>Проход {pass} · проверено {scannedCount} из {totalChecks}{divergenceRunning ? ' · фоновый режим' : ''}</small>
             </div>
           )}
         </aside>
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{signals.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + settings.maxSignalAgeBars + ' свечей'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{signals.length}</strong></div><small>{divergenceRunning ? 'поиск продолжается' : 'не старше ' + settings.maxSignalAgeBars + ' свечей'}</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>ослабление продавцов</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>ослабление покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>
@@ -365,7 +365,7 @@ export default function DivergencesPage() {
               <div className="signal-results-grid">
                 {filteredSignals.map((signal) => <SignalResultCard key={signal.id} signal={signal} onOpen={() => openSignalOnChart(signal)} />)}
               </div>
-            ) : isScanning && signals.length === 0 ? (
+            ) : divergenceRunning && signals.length === 0 ? (
               <div className="scanner-empty scanning-empty">
                 <div className="scanner-radar"><span /><span /><Radar size={34} /></div>
                 <h3>Ищем расхождения на рынке</h3>

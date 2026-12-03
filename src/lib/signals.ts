@@ -1,5 +1,5 @@
 import { getTimeframeSeconds } from '../data/coins';
-import type { DivergenceSignal, FormationSettings, FormationSignal, ScanSettings, Timeframe } from '../types';
+import type { DivergenceSignal, FormationSettings, FormationSignal, ImbalanceSettings, ScanSettings, Timeframe } from '../types';
 
 /**
  * How many closed bars have passed since the candle at `timestamp` (the
@@ -44,14 +44,22 @@ export function divergenceVisible(signal: DivergenceSignal, settings: ScanSettin
   return isFreshSignal(signal.endTime, signal.timeframe, settings.maxSignalAgeBars, now);
 }
 
-/** Same as `divergenceVisible`, for candle formations. */
+/** Same as `divergenceVisible`, for candle formations (sweeps). */
 export function formationVisible(formation: FormationSignal, settings: FormationSettings, now: number = Date.now()): boolean {
   if (!settings.timeframes.includes(formation.timeframe)) return false;
-  if (formation.pattern === 'imbalance_50') {
-    if (!settings.imbalance50) return false;
-  } else if (formation.pattern === 'low_sweep' ? !settings.lowSweep : !settings.highSweep) {
-    return false;
-  }
+  if (formation.pattern === 'low_sweep' ? !settings.lowSweep : !settings.highSweep) return false;
   if (formation.volume24h < settings.minVolume) return false;
   return isFreshSignal(formation.candleTime, formation.timeframe, settings.maxSignalAgeBars, now);
+}
+
+/**
+ * Visibility of «Имбаланс 50%» signals under the imbalance scanner settings.
+ * The freshness rule is strict: the signal hides once N or more closed bars
+ * have passed since the move extreme (its candle), so the check is
+ * `ageInBars < maxSignalAgeBars` rather than the usual `<=`.
+ */
+export function imbalanceVisible(signal: FormationSignal, settings: ImbalanceSettings, now: number = Date.now()): boolean {
+  if (!settings.timeframes.includes(signal.timeframe)) return false;
+  if (signal.volume24h < settings.minVolume) return false;
+  return ageInBars(signal.candleTime, signal.timeframe, now) < settings.maxSignalAgeBars;
 }

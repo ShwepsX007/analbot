@@ -101,9 +101,9 @@ export interface FormationSignal {
   timeframe: Timeframe;
   pattern: FormationPattern;
   direction: Direction;
-  /** Open time of the pattern candle that swept the level (or the signal candle for imbalances). */
+  /** Open time of the pattern candle that swept the level; for imbalances — the move extreme candle. */
   candleTime: number;
-  /** Open time of the candle that printed the swept extreme (or the impulse candle for imbalances). */
+  /** Open time of the candle that printed the swept extreme; for imbalances — the impulse candle. */
   levelTime: number;
   /** The swept level; for imbalances — the 50% Fibonacci level of the move. */
   level: number;
@@ -142,10 +142,20 @@ export interface FormationSettings {
   lowSweep: boolean;
   /** Sweep of the previous high (bearish). */
   highSweep: boolean;
-  /** Unfilled imbalance sitting in the 50% Fibonacci zone of the last move. */
-  imbalance50: boolean;
-  /** How many recent closed bars the imbalance search window covers. */
-  imbalanceLookback: number;
+}
+
+/** Settings of the standalone «Имбаланс 50%» scanner (its own page). */
+export interface ImbalanceSettings {
+  timeframes: Timeframe[];
+  minVolume: number;
+  /**
+   * «Не позже N свечей»: an imbalance is reported only while fewer than N
+   * closed bars have passed since the move extreme (high/low) that created
+   * it. At exactly N bars the signal disappears.
+   */
+  maxSignalAgeBars: number;
+  /** Minimum number of recent closed bars the move/imbalance search window covers. */
+  lookbackBars: number;
 }
 
 export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
@@ -154,8 +164,13 @@ export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
   maxSignalAgeBars: 5,
   lowSweep: true,
   highSweep: true,
-  imbalance50: true,
-  imbalanceLookback: 40,
+};
+
+export const DEFAULT_IMBALANCE_SETTINGS: ImbalanceSettings = {
+  timeframes: ['15m', '1h', '4h'],
+  minVolume: 0,
+  maxSignalAgeBars: 5,
+  lookbackBars: 40,
 };
 
 export function formationPatternLabel(pattern: FormationPattern): string {

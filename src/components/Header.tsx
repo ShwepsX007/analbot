@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, CandlestickChart, Waves } from 'lucide-react';
+import { Activity, ArrowDownUp, CandlestickChart, Waves } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import ExchangeSwitcher from './ExchangeSwitcher';
 import { useMarketData } from '../context/MarketDataContext';
@@ -12,9 +12,15 @@ export default function Header() {
     formationSignals,
     formationSettings,
     hasUnseenFormations,
+    imbalanceSignals,
+    imbalanceRunning,
+    hasUnseenImbalances,
+    divergenceRunning,
+    formationRunning,
     isScanning,
     markSignalsSeen,
     markFormationsSeen,
+    markImbalancesSeen,
   } = useTerminal();
   const { exchangeLabel, streamStatus, candleStatus, tickerStatus, retry } = useMarketData();
   const [clock, setClock] = useState(() => new Date());
@@ -50,7 +56,7 @@ export default function Header() {
         >
           <Waves size={16} />
           <span>Дивергенции</span>
-          {isScanning && <i className="nav-scanning-dot" />}
+          {divergenceRunning && <i className="nav-scanning-dot" />}
           {signals.length > 0 && <b>{signals.length}</b>}
         </NavLink>
         <NavLink
@@ -60,8 +66,18 @@ export default function Header() {
         >
           <CandlestickChart size={16} />
           <span>Свечные формации</span>
-          {isScanning && formationSettings.timeframes.length > 0 && <i className="nav-scanning-dot" />}
+          {formationRunning && formationSettings.timeframes.length > 0 && <i className="nav-scanning-dot" />}
           {formationSignals.length > 0 && <b>{formationSignals.length}</b>}
+        </NavLink>
+        <NavLink
+          to="/imbalance"
+          onClick={markImbalancesSeen}
+          className={({ isActive }) => `nav-item imbalance-nav ${isActive ? 'active' : ''} ${hasUnseenImbalances ? 'has-signal' : ''}`}
+        >
+          <ArrowDownUp size={16} />
+          <span>Имбаланс 50%</span>
+          {imbalanceRunning && <i className="nav-scanning-dot" />}
+          {imbalanceSignals.length > 0 && <b>{imbalanceSignals.length}</b>}
         </NavLink>
       </nav>
 

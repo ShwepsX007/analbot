@@ -97,8 +97,8 @@ export default function SignalFeed() {
     totalChecks,
     hasUnseenSignals,
     hasUnseenFormations,
-    startScan,
-    stopScan,
+    startAllScanners,
+    stopAllScanners,
     openSignal,
     openFormation,
     markSignalsSeen,
@@ -213,16 +213,16 @@ export default function SignalFeed() {
                 ? 'Запустите сканер — лента начнёт наполняться найденными дивергенциями.'
                 : 'Запустите сканер — лента начнёт наполняться свечными формациями.'}
             </p>
-            <button className="feed-start-button" onClick={startScan}><Play size={12} fill="currentColor" />Запустить сканер</button>
+            <button className="feed-start-button" onClick={startAllScanners}><Play size={12} fill="currentColor" />Запустить сканер</button>
           </div>
         )}
       </div>
 
       <div className="feed-footer">
         {isScanning ? (
-          <button onClick={stopScan}><Square size={11} fill="currentColor" />Остановить</button>
+          <button onClick={stopAllScanners}><Square size={11} fill="currentColor" />Остановить</button>
         ) : (
-          <button onClick={startScan} disabled={feedSignals.length === 0 && feedFormations.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{feedSignals.length + feedFormations.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
+          <button onClick={startAllScanners} disabled={feedSignals.length === 0 && feedFormations.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{feedSignals.length + feedFormations.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
         )}
         <button onClick={() => navigate(activeTab === 'divergences' ? '/divergences' : '/formations')}><Settings2 size={12} />Настроить<ChevronRight size={12} /></button>
       </div>
