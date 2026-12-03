@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { getExchange } from '../data/exchanges';
 import { describeError, fetchKlinesCached } from '../data/exchanges/client';
-import { detectLowSweepFormations } from '../lib/candleFormations';
+import { detectFormations } from '../lib/candleFormations';
 import { detectDivergences } from '../lib/indicators';
 import {
   DEFAULT_FORMATION_SETTINGS,
@@ -98,9 +98,9 @@ function divergenceScanActive(settings: ScanSettings): boolean {
   return (settings.regular || settings.hidden) && settings.timeframes.length > 0;
 }
 
-/** The formation scanner runs while it has at least one timeframe selected. */
+/** The formation scanner runs while at least one pattern is enabled with at least one timeframe. */
 function formationScanActive(settings: FormationSettings): boolean {
-  return settings.timeframes.length > 0;
+  return (settings.lowSweep || settings.highSweep) && settings.timeframes.length > 0;
 }
 
 /** Timeframes the running scanner has to cover: the union of both scanners. */
@@ -321,7 +321,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
               }
             }
             if (task.runFormation) {
-              const found = detectLowSweepFormations(task.coin, task.timeframe, candles, activeFormation, exchange, volume24h);
+              const found = detectFormations(task.coin, task.timeframe, candles, activeFormation, exchange, volume24h);
               if (found.length > 0) {
                 foundCount += found.length;
                 setFormationSignals((current) => mergeFormations(current, found));

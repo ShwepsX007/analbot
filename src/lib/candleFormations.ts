@@ -2,6 +2,7 @@ import type {
   Candle,
   Coin,
   ExchangeId,
+  FormationPattern,
   FormationSettings,
   FormationSignal,
   Timeframe,
@@ -11,11 +12,11 @@ import { calculateATR, closedCandleCount } from './indicators';
 const ATR_PERIOD = 14;
 
 export interface FormationTuning {
-  /** Required wick depth below the level as a fraction of ATR. */
+  /** Required wick depth beyond the level as a fraction of ATR. */
   minSweepAtr: number;
   /** Absolute floor of the wick depth in percent, so ticks cannot trigger. */
   minSweepPct: number;
-  /** No two reported sweeps closer than this many bars (same episode). */
+  /** No two reported sweeps of the same pattern closer than this many bars. */
   minSignalGapBars: number;
   maxSignals: number;
 }
@@ -34,20 +35,23 @@ interface SweepCandidate {
   level: number;
   levelIndex: number;
   ageBars: number;
+  pattern: FormationPattern;
 }
 
 /**
- * "Свек прошлого лоя" (low sweep / spring):
- * the candle trades below the previous low — its wick pierces the level —
- * but closes back above it with the whole body inside the range. Sellers
- * failed to hold price under the support, which is read as a bullish
- * rejection of lower prices.
+ * Candle sweeps of a previous extreme:
+ * - `low_sweep`  — the wick pierces the previous low, the candle closes back
+ *   above it with the whole body inside the range (bullish rejection);
+ * - `high_sweep` — the wick pierces the previous high, the candle closes back
+ *   below it with the whole body inside the range (bearish rejection).
  *
- * The previous low is the lowest low of the `lookbackBars` candles that
- * precede the pattern candle. Only closed candles are inspected, and only
- * those no older than `maxSignalAgeBars` closed bars are reported.
+ * The level is the extreme of the `lookbackBars` candles that precede the
+ * pattern candle (lowest low / highest high). Only closed candles are
+ * inspected, and only those no older than `maxSignalAgeBars` closed bars are
+ * reported. Both patterns can trigger on the same candle — a wide bar that
+ * sweeps a range from both sides produces two separate signals.
  */
-export function detectLowSweepFormations(
+export function detectFormations(
   coin: Coin,
   timeframe: Timeframe,
   candles: Candle[],
@@ -59,6 +63,10 @@ export function detectLowSweepFormations(
   const config: FormationTuning = { ...FORMATION_DEFAULTS, ...tuning };
   const lookback = Math.max(2, Math.round(settings.lookbackBars));
   const maxAge = Math.max(1, Math.round(settings.maxSignalAgeBars));
+  const wantLow = settings.lowSweep;
+  const wantHigh = settings.highSweep;
+  if (!wantLow && !wantHigh) return [];
+
   const closedCount = closedCandleCount(candles, timeframe);
   if (closedCount < lookback + 1) return [];
 
@@ -80,38 +88,72 @@ export function detectLowSweepFormations(
     if (ageBars > maxAge) break;
 
     const candle = candles[i];
-    let level = Number.POSITIVE_INFINITY;
-    let levelIndex = i;
+    let lowLevel = Number.POSITIVE_INFINITY;
+    let lowLevelIndex = i;
+    let highLevel = Number.NEGATIVE_INFINITY;
+    let highLevelIndex = i;
     for (let j = i - lookback; j < i; j += 1) {
-      if (candles[j].low < level) {
-        level = candles[j].low;
-        levelIndex = j;
+      if (candles[j].low < lowLevel) {
+        lowLevel = candles[j].low;
+        lowLevelIndex = j;
+      }
+      if (candles[j].high > highLevel) {
+        highLevel = candles[j].high;
+        highLevelIndex = j;
       }
     }
-    if (!Number.isFinite(level)) continue;
+    if (!Number.isFinite(lowLevel) || !Number.isFinite(highLevel)) continue;
 
-    // The wick has to pierce the level, and the whole body (open and close)
-    // has to stay above it — a genuine sweep, not a breakdown candle.
-    if (candle.low >= level) continue;
-    if (candle.close <= level || candle.open <= level) continue;
+    // Low sweep: the wick pierces the previous low, the whole body (open and
+    // close) stays above it — a genuine sweep, not a breakdown candle.
+    if (
+      wantLow &&
+      candle.low < lowLevel &&
+      candle.close > lowLevel &&
+      candle.open > lowLevel &&
+      lowLevel - candle.low >= minSweep
+    ) {
+      candidates.push({ index: i, level: lowLevel, levelIndex: lowLevelIndex, ageBars, pattern: 'low_sweep' });
+    }
 
-    const sweepDepth = level - candle.low;
-    if (sweepDepth < minSweep) continue;
-
-    candidates.push({ index: i, level, levelIndex, ageBars });
+    // High sweep: the wick pierces the previous high, the whole body stays
+    // below it — buyers failed to hold price above the resistance.
+    if (
+      wantHigh &&
+      candle.high > highLevel &&
+      candle.close < highLevel &&
+      candle.open < highLevel &&
+      candle.high - highLevel >= minSweep
+    ) {
+      candidates.push({ index: i, level: highLevel, levelIndex: highLevelIndex, ageBars, pattern: 'high_sweep' });
+    }
   }
 
   const signals: FormationSignal[] = [];
-  let lastAcceptedIndex = Number.POSITIVE_INFINITY;
+  const lastAccepted = new Map<FormationPattern, number>();
+  const perPatternCount = new Map<FormationPattern, number>();
 
   for (const candidate of candidates) {
+    // The per-coin cap is counted per pattern, so three low sweeps cannot
+    // hide the high sweeps of the same pair.
+    const count = perPatternCount.get(candidate.pattern) ?? 0;
+    if (count >= config.maxSignals) continue;
+
     // Candidates come newest first: collapse consecutive sweeps of one episode.
-    if (lastAcceptedIndex - candidate.index < config.minSignalGapBars) continue;
+    const accepted = lastAccepted.get(candidate.pattern);
+    if (accepted !== undefined && accepted - candidate.index < config.minSignalGapBars) continue;
 
     const candle = candles[candidate.index];
-    const sweepDepth = candidate.level - candle.low;
+    const sweepDepth =
+      candidate.pattern === 'low_sweep' ? candidate.level - candle.low : candle.high - candidate.level;
     const range = candle.high - candle.low;
-    const rejection = range > 0 ? (candle.close - candle.low) / range : 0;
+    // How strongly the candle rejected the swept side: close near the opposite
+    // end of the range means the wick was fully bought/sold back.
+    const rejection = range > 0
+      ? (candidate.pattern === 'low_sweep'
+        ? (candle.close - candle.low) / range
+        : (candle.high - candle.close) / range)
+      : 0;
 
     const score = Math.round(
       clamp01(
@@ -122,13 +164,15 @@ export function detectLowSweepFormations(
       ) * 100,
     );
 
+    const direction = candidate.pattern === 'low_sweep' ? 'bullish' : 'bearish';
+
     signals.push({
-      id: `${exchange}-${coin.symbol}-${timeframe}-low_sweep-${candle.time}`,
+      id: `${exchange}-${coin.symbol}-${timeframe}-${candidate.pattern}-${candle.time}`,
       symbol: coin.symbol,
       exchange,
       timeframe,
-      pattern: 'low_sweep',
-      direction: 'bullish',
+      pattern: candidate.pattern,
+      direction,
       candleTime: candle.time,
       levelTime: candles[candidate.levelIndex].time,
       level: candidate.level,
@@ -144,8 +188,8 @@ export function detectLowSweepFormations(
       detectedAt: Date.now(),
     });
 
-    lastAcceptedIndex = candidate.index;
-    if (signals.length >= config.maxSignals) break;
+    lastAccepted.set(candidate.pattern, candidate.index);
+    perPatternCount.set(candidate.pattern, count + 1);
   }
 
   return signals;

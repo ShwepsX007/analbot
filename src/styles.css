@@ -669,7 +669,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .signal-feed { height: 590px; }
   .feed-list { grid-template-columns: 1fr; }
   .feed-tab { padding-inline: 5px; font-size: 7px; }
-  .feed-tab-soon small { display: none; }
   .feed-signal-data { grid-template-columns: 1.15fr .85fr; }
   .feed-signal-open { opacity: .7; }
   .feed-title p { display: block; }
@@ -724,16 +723,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Candle formations page */
 .age-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border-radius: 5px; background: rgba(96,165,250,.08); border: 1px solid rgba(96,165,250,.15); color: #8db4f2; font-size: 8px; font-weight: 550; white-space: nowrap; }
-.type-toggle.disabled { opacity: .45; cursor: default; }
-.type-toggle.disabled:hover { border-color: rgba(145,163,186,.08); }
-.pattern-soon { font-size: 7px; text-transform: uppercase; letter-spacing: .08em; border: 1px solid #263145; border-radius: 4px; padding: 2px 4px; color: #5a6a7e; }
 .setting-hint { margin: 9px 0 0; color: #4f5d70; font-size: 8px; line-height: 1.55; }
+.type-preview.sweep-low i:first-child,
+.type-preview.sweep-high i:first-child { width: 32px; height: 2px; left: 4px; top: 11px; transform: none; border-radius: 2px; }
+.type-preview.sweep-low i:last-child,
+.type-preview.sweep-high i:last-child { width: 2px; height: 15px; left: 19px; transform: none; border-radius: 2px; background: #77879b; }
+.type-preview.sweep-low i:first-child { background: #27d9ae; }
+.type-preview.sweep-low i:last-child { top: 11px; }
+.type-preview.sweep-high i:first-child { background: #fb7185; }
+.type-preview.sweep-high i:last-child { top: -2px; }
 .formation-mini-chart { margin-top: 12px; padding: 9px 10px 8px; background: rgba(5,9,14,.32); border: 1px solid rgba(145,163,186,.065); border-radius: 8px; }
 .formation-mini-chart svg { width: 100%; height: 73px; display: block; overflow: visible; }
-.sweep-level-line { stroke: #27d9ae; stroke-width: 1.6; }
-.sweep-level-point { fill: #27d9ae; stroke: rgba(39,217,174,.25); stroke-width: 4; }
-.sweep-level-dash { stroke: rgba(39,217,174,.28); stroke-width: 1; stroke-dasharray: 2 4; }
+.sweep-level-line.bull { stroke: #27d9ae; stroke-width: 1.6; }
+.sweep-level-line.bear { stroke: #fb7185; stroke-width: 1.6; }
+.sweep-level-point.bull { fill: #27d9ae; stroke: rgba(39,217,174,.25); stroke-width: 4; }
+.sweep-level-point.bear { fill: #fb7185; stroke: rgba(251,113,133,.25); stroke-width: 4; }
+.sweep-level-dash.bull { stroke: rgba(39,217,174,.28); stroke-width: 1; stroke-dasharray: 2 4; }
+.sweep-level-dash.bear { stroke: rgba(251,113,133,.28); stroke-width: 1; stroke-dasharray: 2 4; }
 .sweep-wick { stroke: #93a3b8; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
-.sweep-wick-below { stroke: #27d9ae; stroke-width: 2.6; vector-effect: non-scaling-stroke; }
+.sweep-wick-beyond.bull { stroke: #27d9ae; stroke-width: 2.6; vector-effect: non-scaling-stroke; }
+.sweep-wick-beyond.bear { stroke: #fb7185; stroke-width: 2.6; vector-effect: non-scaling-stroke; }
 .sweep-body.up { fill: rgba(39,217,174,.85); stroke: #27d9ae; stroke-width: 1; }
 .sweep-body.down { fill: rgba(240,91,108,.75); stroke: #f05b6c; stroke-width: 1; }

@@ -59,6 +59,7 @@ function FeedSignal({ signal, selected, onOpen }: { signal: DivergenceSignal; se
 
 function FormationFeedSignal({ formation, selected, onOpen }: { formation: FormationSignal; selected: boolean; onOpen: () => void }) {
   const coin = getCoin(formation.symbol);
+  const bullish = formation.direction === 'bullish';
   return (
     <button className={`feed-signal ${formation.direction} ${selected ? 'selected' : ''}`} onClick={onOpen}>
       <span className="feed-signal-accent" />
@@ -68,7 +69,7 @@ function FormationFeedSignal({ formation, selected, onOpen }: { formation: Forma
           <b>{coin.base}<small>/USDT</small></b>
           <span className="feed-signal-meta"><ExchangeBadge id={formation.exchange} /><small>{formation.timeframe.toUpperCase()} · {timeAgo(formation.detectedAt)}</small></span>
         </span>
-        <span className={`feed-direction ${formation.direction}`}>↗</span>
+        <span className={`feed-direction ${formation.direction}`}>{bullish ? '↗' : '↘'}</span>
       </span>
       <span className="feed-signal-name">
         <b>{formationPatternLabel(formation.pattern)}</b>
@@ -76,7 +77,7 @@ function FormationFeedSignal({ formation, selected, onOpen }: { formation: Forma
       </span>
       <span className="feed-signal-data">
         <span><small>Уровень</small><b>{formatPrice(formation.level)}</b></span>
-        <span><small>Прокол</small><b>−{formation.sweepDepthPct.toFixed(2)}%</b></span>
+        <span><small>Прокол</small><b>{bullish ? '−' : '+'}{formation.sweepDepthPct.toFixed(2)}%</b></span>
       </span>
       <span className="feed-signal-open"><Crosshair size={12} />Показать на графике</span>
     </button>

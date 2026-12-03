@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDownRight,
   ArrowUpRight,
   CandlestickChart,
   Check,
@@ -8,7 +9,6 @@ import {
   Crosshair,
   Database,
   Gauge,
-  History,
   ListFilter,
   Play,
   Radar,
@@ -19,6 +19,8 @@ import {
   Sparkles,
   Square,
   Target,
+  TrendingDown,
+  TrendingUp,
   Zap,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -34,6 +36,7 @@ import {
   DEFAULT_FORMATION_SETTINGS,
   TIMEFRAMES,
   formatPrice,
+  formationPatternLabel,
   type FormationSignal,
   type Timeframe,
 } from '../types';
@@ -48,8 +51,11 @@ function timeAgo(timestamp: number): string {
 
 /** Schematic of the sweep: the level, the piercing wick and the body back inside. */
 function FormationMiniChart({ formation }: { formation: FormationSignal }) {
+  const bullish = formation.direction === 'bullish';
+  const lowSweep = formation.pattern === 'low_sweep';
+  const side = bullish ? 'bull' : 'bear';
   const top = Math.max(formation.high, formation.level);
-  const bottom = formation.low;
+  const bottom = Math.min(formation.low, formation.level);
   const pad = (top - bottom) * 0.12 || top * 0.001 || 1;
   const max = top + pad;
   const min = bottom - pad;
@@ -63,15 +69,22 @@ function FormationMiniChart({ formation }: { formation: FormationSignal }) {
 
   return (
     <div className="formation-mini-chart">
-      <div className="mini-chart-labels"><span>Предыдущий лоу</span><span>Сигнальная свеча</span></div>
+      <div className="mini-chart-labels">
+        <span>{lowSweep ? 'Предыдущий лоу' : 'Предыдущий хай'}</span>
+        <span>Сигнальная свеча</span>
+      </div>
       <svg viewBox="0 0 260 88" preserveAspectRatio="none" aria-hidden="true">
-        {/* The swept level: the previous low. */}
-        <line x1="4" x2="256" y1={levelY} y2={levelY} className="sweep-level-line" />
-        <circle cx="64" cy={levelY} r="3" className="sweep-level-point" />
-        <line x1="64" x2={candleX} y1={levelY} y2={levelY} className="sweep-level-dash" />
+        {/* The swept level: the previous low or the previous high. */}
+        <line x1="4" x2="256" y1={levelY} y2={levelY} className={`sweep-level-line ${side}`} />
+        <circle cx="64" cy={levelY} r="3" className={`sweep-level-point ${side}`} />
+        <line x1="64" x2={candleX} y1={levelY} y2={levelY} className={`sweep-level-dash ${side}`} />
         {/* Pattern candle: wick piercing the level, body back inside the range. */}
         <line x1={candleX} x2={candleX} y1={y(formation.high)} y2={y(formation.low)} className="sweep-wick" />
-        <line x1={candleX} x2={candleX} y1={levelY} y2={y(formation.low)} className="sweep-wick-below" />
+        {lowSweep ? (
+          <line x1={candleX} x2={candleX} y1={levelY} y2={y(formation.low)} className={`sweep-wick-beyond ${side}`} />
+        ) : (
+          <line x1={candleX} x2={candleX} y1={y(formation.high)} y2={levelY} className={`sweep-wick-beyond ${side}`} />
+        )}
         <rect
           x={candleX - 11}
           y={bodyTop}
@@ -82,9 +95,9 @@ function FormationMiniChart({ formation }: { formation: FormationSignal }) {
         />
       </svg>
       <div className="mini-chart-values">
-        <span>Лоу <b>{formatPrice(formation.level)}</b></span>
-        <span>Прокол <b className="text-red">−{formation.sweepDepthPct.toFixed(2)}%</b></span>
-        <span>Закрытие <b className="text-green">{formatPrice(formation.close)}</b></span>
+        <span>{lowSweep ? 'Лоу' : 'Хай'} <b>{formatPrice(formation.level)}</b></span>
+        <span>Прокол <b className={bullish ? 'text-red' : 'text-green'}>{bullish ? '−' : '+'}{formation.sweepDepthPct.toFixed(2)}%</b></span>
+        <span>Закрытие <b className={bullish ? 'text-green' : 'text-red'}>{formatPrice(formation.close)}</b></span>
       </div>
     </div>
   );
@@ -92,6 +105,7 @@ function FormationMiniChart({ formation }: { formation: FormationSignal }) {
 
 function FormationResultCard({ formation, onOpen }: { formation: FormationSignal; onOpen: () => void }) {
   const coin = getCoin(formation.symbol);
+  const bullish = formation.direction === 'bullish';
   return (
     <article className={`signal-result-card ${formation.direction}`} onClick={onOpen}>
       <div className="signal-result-top">
@@ -106,9 +120,9 @@ function FormationResultCard({ formation, onOpen }: { formation: FormationSignal
         </div>
       </div>
       <div className="signal-result-type">
-        <span className="signal-badge bullish">
-          <ArrowUpRight size={15} />
-          Свек прошлого лоя
+        <span className={`signal-badge ${formation.direction}`}>
+          {bullish ? <ArrowUpRight size={15} /> : <ArrowDownRight size={15} />}
+          {formationPatternLabel(formation.pattern)}
         </span>
         <span className="age-chip">{barsAgoLabel(ageInBars(formation.candleTime, formation.timeframe))}</span>
       </div>
@@ -162,14 +176,14 @@ export default function FormationsPage() {
     [freshFormations, query],
   );
 
-  const averageScore = freshFormations.length > 0
-    ? Math.round(freshFormations.reduce((sum, formation) => sum + formation.score, 0) / freshFormations.length)
-    : 0;
-  const freshestAge = freshFormations.length > 0
-    ? Math.min(...freshFormations.map((formation) => ageInBars(formation.candleTime, formation.timeframe)))
-    : null;
+  const bullishCount = freshFormations.filter((formation) => formation.direction === 'bullish').length;
+  const bearishCount = freshFormations.length - bullishCount;
 
-  const canStart = formationSettings.timeframes.length > 0 && eligibleCount > 0 && tickerStatus !== 'error';
+  const canStart =
+    (formationSettings.lowSweep || formationSettings.highSweep) &&
+    formationSettings.timeframes.length > 0 &&
+    eligibleCount > 0 &&
+    tickerStatus !== 'error';
 
   const toggleTimeframe = (timeframe: Timeframe) => {
     const next = formationSettings.timeframes.includes(timeframe)
@@ -190,7 +204,7 @@ export default function FormationsPage() {
         <div>
           <div className="eyebrow"><CandlestickChart size={14} />CANDLE SWEEP SCANNER</div>
           <h1>Свечные <span>формации</span></h1>
-          <p>Фитиль проколол предыдущий лоу, но свеча закрылась выше уровня — продавцы не удержали цену под поддержкой.</p>
+          <p>Ложный пробой уровня: фитиль колет предыдущий лоу или хай, но свеча закрывается обратно в диапазон — тело остаётся по свою сторону.</p>
         </div>
         <div className="intro-actions">
           <ExchangeSwitcher />
@@ -268,17 +282,17 @@ export default function FormationsPage() {
           </div>
 
           <div className="settings-section divergence-types-section">
-            <div className="setting-label"><span><CandlestickChart size={14} />Свечная формация</span></div>
-            <div className="type-toggle enabled">
-              <span className="toggle-check"><Check size={13} /></span>
-              <span><b>Свек прошлого лоя</b><small>Фитиль пробил лоу, тело закрылось выше</small></span>
-              <span className="type-preview regular"><i /><i /></span>
-            </div>
-            <div className="type-toggle disabled">
-              <span className="toggle-check" />
-              <span><b>Свек прошлого хая</b><small>Зеркальный сетап</small></span>
-              <span className="pattern-soon">скоро</span>
-            </div>
+            <div className="setting-label"><span><CandlestickChart size={14} />Свечные формации</span></div>
+            <button className={`type-toggle ${formationSettings.lowSweep ? 'enabled' : ''}`} onClick={() => updateFormationSettings({ lowSweep: !formationSettings.lowSweep })}>
+              <span className="toggle-check">{formationSettings.lowSweep && <Check size={13} />}</span>
+              <span><b>Свек прошлого лоя</b><small>Фитиль проколол лоу, тело закрылось выше</small></span>
+              <span className="type-preview sweep-low"><i /><i /></span>
+            </button>
+            <button className={`type-toggle ${formationSettings.highSweep ? 'enabled' : ''}`} onClick={() => updateFormationSettings({ highSweep: !formationSettings.highSweep })}>
+              <span className="toggle-check">{formationSettings.highSweep && <Check size={13} />}</span>
+              <span><b>Свек прошлого хая</b><small>Фитиль проколол хай, тело закрылось ниже</small></span>
+              <span className="type-preview sweep-high"><i /><i /></span>
+            </button>
           </div>
 
           <div className="advanced-settings">
@@ -318,7 +332,7 @@ export default function FormationsPage() {
             <i />
             <div><span>Проверок</span><b>{totalChecks}</b></div>
             <i />
-            <div><span>Свежесть</span><b>{formationSettings.maxSignalAgeBars} свечей</b></div>
+            <div><span>Свежесть</span><b>{formationSettings.maxSignalAgeBars} свеч.</b></div>
           </div>
 
           <button
@@ -334,7 +348,7 @@ export default function FormationsPage() {
                 ? 'Нет связи с биржей — объёмы недоступны. Нажмите «Повторить запрос» выше.'
                 : eligibleCount === 0
                   ? 'Нет монет с выбранным минимальным объёмом — снизьте порог.'
-                  : 'Выберите хотя бы один таймфрейм.'}
+                  : 'Выберите хотя бы один таймфрейм и тип формации.'}
             </p>
           )}
           {scanError && !isScanning && <p className="settings-warning error">{scanError}</p>}
@@ -350,9 +364,9 @@ export default function FormationsPage() {
 
         <section className="scanner-results">
           <div className="scanner-stats">
-            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{freshFormations.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'за последний запуск'}</small></div>
-            <div className="scan-stat-card panel"><span className="stat-icon green"><Sparkles size={18} /></span><div><span>Средняя оценка</span><strong className="text-green">{averageScore}%</strong></div><small>качество сетапа</small></div>
-            <div className="scan-stat-card panel"><span className="stat-icon blue"><History size={18} /></span><div><span>Свежайший</span><strong>{freshestAge === null ? '—' : freshestAge}</strong></div><small>{freshestAge === null ? 'свечей назад' : 'свечей назад · макс. порог ' + formationSettings.maxSignalAgeBars}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon purple"><Target size={18} /></span><div><span>Найдено сигналов</span><strong>{freshFormations.length}</strong></div><small>{isScanning ? 'поиск продолжается' : 'не старше ' + formationSettings.maxSignalAgeBars + ' свечей'}</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon green"><TrendingUp size={18} /></span><div><span>Бычьи</span><strong className="text-green">{bullishCount}</strong></div><small>свипы лоу · отказ продавцов</small></div>
+            <div className="scan-stat-card panel"><span className="stat-icon red"><TrendingDown size={18} /></span><div><span>Медвежьи</span><strong className="text-red">{bearishCount}</strong></div><small>свипы хая · отказ покупателей</small></div>
             <div className="scan-stat-card panel"><span className="stat-icon blue"><Gauge size={18} /></span><div><span>Проверено</span><strong>{scannedCount}<small>/{totalChecks}</small></strong></div><small>монета × таймфрейм</small></div>
           </div>
 
@@ -372,7 +386,7 @@ export default function FormationsPage() {
             ) : isScanning && formationSignals.length === 0 ? (
               <div className="scanner-empty scanning-empty">
                 <div className="scanner-radar"><span /><span /><Radar size={34} /></div>
-                <h3>Ищем свипы прошлого лоя</h3>
+                <h3>Ищем свипы уровней</h3>
                 <p>Проверяем {eligibleCount} контрактов на {formationSettings.timeframes.length} таймфреймах. Проходы идут один за другим, пока сканер включён.</p>
                 <div className="scanning-asset"><i className="scanning-pulse" />{scanMessage}</div>
               </div>
@@ -387,9 +401,9 @@ export default function FormationsPage() {
                 <div className="scanner-radar idle"><span /><span /><Radar size={34} /></div>
                 <div className="ready-badge"><Sparkles size={13} />Алгоритм свипов готов</div>
                 <h3>Запустите первый поиск</h3>
-                <p>Бот найдёт свечи, фитиль которых пробил предыдущий минимум, а тело закрылось выше уровня — и покажет только свежие сетапы.</p>
+                <p>Бот найдёт свечи, фитиль которых проколол предыдущий экстремум, а тело закрылось обратно в диапазон — и покажет только свежие сетапы.</p>
                 <div className="how-it-works">
-                  <div><b>01</b><span>Поиск уровня</span></div><i /><div><b>02</b><span>Пробой фитилем</span></div><i /><div><b>03</b><span>Закрытие выше уровня</span></div>
+                  <div><b>01</b><span>Поиск уровня</span></div><i /><div><b>02</b><span>Пробой фитилем</span></div><i /><div><b>03</b><span>Возврат тела в диапазон</span></div>
                 </div>
               </div>
             )}

@@ -34,6 +34,7 @@ import {
   divergenceLabel,
   formatPrice,
   formatVolume,
+  formationPatternLabel,
   type Candle,
   type DivergenceSignal,
   type Timeframe,
@@ -262,7 +263,11 @@ export default function TerminalPage() {
               </div>
               <div className="chart-tools">
                 {chartSignal && <span className={`chart-signal-chip ${chartSignal.direction}`}><Crosshair size={13} />{divergenceLabel(chartSignal.type)}</span>}
-                {chartFormation && <span className="chart-signal-chip bullish"><Crosshair size={13} />Свек прошлого лоя</span>}
+                {chartFormation && (
+                  <span className={`chart-signal-chip ${chartFormation.direction}`}>
+                    <Crosshair size={13} />{formationPatternLabel(chartFormation.pattern)}
+                  </span>
+                )}
                 <span className="indicator-chip"><Layers3 size={13} />MA 7 / 25</span>
                 <span className="indicator-chip rsi">RSI {chartRsiPeriod}</span>
               </div>

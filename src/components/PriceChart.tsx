@@ -261,31 +261,34 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
 
     if (formation) {
       // The swept level itself: a solid line across the chart, like a
-      // horizontal support drawn by hand.
+      // horizontal support/resistance drawn by hand.
+      const bullish = formation.direction === 'bullish';
+      const formationColor = bullish ? '#27d9ae' : '#fb7185';
+      const lowSweep = formation.pattern === 'low_sweep';
       candleSeries.createPriceLine({
         price: formation.level,
-        color: '#27d9ae',
+        color: formationColor,
         lineWidth: 2,
         lineStyle: LineStyle.Solid,
         axisLabelVisible: true,
-        title: 'ЛОУ',
+        title: lowSweep ? 'ЛОУ' : 'ХАЙ',
       });
 
       const formationMarkers: SeriesMarker<Time>[] = [
         {
           time: toTime(formation.levelTime),
-          position: 'belowBar',
-          color: 'rgba(39, 217, 174, 0.55)',
+          position: lowSweep ? 'belowBar' : 'aboveBar',
+          color: bullish ? 'rgba(39, 217, 174, 0.55)' : 'rgba(251, 113, 133, 0.55)',
           shape: 'circle',
-          text: 'прошлый лоу',
+          text: lowSweep ? 'прошлый лоу' : 'прошлый хай',
           size: 1,
         },
         {
           time: toTime(formation.candleTime),
-          position: 'belowBar',
-          color: '#27d9ae',
-          shape: 'arrowUp',
-          text: 'Свек лоя',
+          position: lowSweep ? 'belowBar' : 'aboveBar',
+          color: formationColor,
+          shape: lowSweep ? 'arrowUp' : 'arrowDown',
+          text: lowSweep ? 'Свек лоя' : 'Свек хая',
           size: 1.5,
         },
       ];

@@ -86,11 +86,13 @@ export const DEFAULT_SCAN_SETTINGS: ScanSettings = {
 };
 
 /** Candle formation patterns the scanner knows about. */
-export type FormationPattern = 'low_sweep';
+export type FormationPattern = 'low_sweep' | 'high_sweep';
 
 /**
- * A candle swept below the previous low (the wick pierced the level) but
- * closed back above it, leaving the whole body inside the range.
+ * A candle swept a previous extreme (the wick pierced the level) but closed
+ * back inside the range: `low_sweep` — below the previous low, bullish;
+ * `high_sweep` — above the previous high, bearish. In both cases the whole
+ * body stays on the safe side of the level.
  */
 export interface FormationSignal {
   id: string;
@@ -127,8 +129,12 @@ export interface FormationSettings {
   minVolume: number;
   /** Freshness filter: report only formations no older than N closed bars. */
   maxSignalAgeBars: number;
-  /** How many bars back the "previous low" level is searched. */
+  /** How many bars back the "previous extreme" level is searched. */
   lookbackBars: number;
+  /** Sweep of the previous low (bullish). */
+  lowSweep: boolean;
+  /** Sweep of the previous high (bearish). */
+  highSweep: boolean;
 }
 
 export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
@@ -136,12 +142,16 @@ export const DEFAULT_FORMATION_SETTINGS: FormationSettings = {
   minVolume: 0,
   maxSignalAgeBars: 5,
   lookbackBars: 20,
+  lowSweep: true,
+  highSweep: true,
 };
 
 export function formationPatternLabel(pattern: FormationPattern): string {
   switch (pattern) {
     case 'low_sweep':
       return 'Свек прошлого лоя';
+    case 'high_sweep':
+      return 'Свек прошлого хая';
   }
 }
 
