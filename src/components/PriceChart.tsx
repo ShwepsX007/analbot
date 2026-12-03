@@ -9,7 +9,9 @@ import {
   LineSeries,
   LineStyle,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
@@ -43,6 +45,7 @@ interface ChartBundle {
   ma7: ISeriesApi<'Line'>;
   ma25: ISeriesApi<'Line'>;
   rsiSeries: ISeriesApi<'Line'>;
+  markers: ISeriesMarkersPluginApi<Time>;
   data: Candle[];
   rsiValues: (number | null)[];
 }
@@ -55,23 +58,19 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
   const priceContainerRef = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ChartBundle | null>(null);
-  const candlesRef = useRef<Candle[]>(candles);
+  /** Bumped after the chart is (re)built so the data/overlay effects can run. */
+  const [chartVersion, setChartVersion] = useState(0);
   const [legend, setLegend] = useState<LegendState>(null);
 
-  useEffect(() => {
-    candlesRef.current = candles;
-  }, [candles]);
-
+  /**
+   * 1) Build the charts once. Live candles never rebuild them — they flow
+   * into the existing series through the data effect below, so the chart is
+   * always live while the terminal is open.
+   */
   useEffect(() => {
     const priceContainer = priceContainerRef.current;
     const rsiContainer = rsiContainerRef.current;
-    if (!priceContainer || !rsiContainer) return;
-
-    const data = candlesRef.current;
-    if (data.length === 0) return;
-
-    const coin = getCoin(symbol);
-    const rsiValues = calculateRSI(data, rsiPeriod);
+    if (!priceContainer || !rsiContainer || chartRef.current) return;
 
     const sharedLayout = {
       layout: {
@@ -132,7 +131,6 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       priceLineColor: '#8b9bb4',
       lastValueVisible: true,
     });
-    candleSeries.setData(data.map((candle) => ({ ...candle, time: toTime(candle.time) })));
 
     const volumeSeries = priceChart.addSeries(HistogramSeries, {
       priceScaleId: 'volume',
@@ -140,9 +138,6 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    volumeSeries.setData(
-      data.map((candle) => ({ time: toTime(candle.time), value: candle.volume, color: volumeColor(candle) })),
-    );
     volumeSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.82, bottom: 0 },
       visible: false,
@@ -155,7 +150,6 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
-    ma7.setData(calculateSMA(data, 7).map((point) => ({ ...point, time: toTime(point.time) })));
 
     const ma25 = priceChart.addSeries(LineSeries, {
       color: 'rgba(245, 183, 84, 0.68)',
@@ -164,9 +158,8 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
-    ma25.setData(calculateSMA(data, 25).map((point) => ({ ...point, time: toTime(point.time) })));
 
-    const rsiChart = createChart(rsiContainer, {
+    const rsiChart: IChartApi = createChart(rsiContainer, {
       ...sharedLayout,
       width: rsiContainer.clientWidth,
       height: rsiContainer.clientHeight,
@@ -188,12 +181,6 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       crosshairMarkerVisible: true,
       autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
     });
-    rsiSeries.setData(
-      data.flatMap((candle, index) => {
-        const value = rsiValues[index];
-        return value === null ? [] : [{ time: toTime(candle.time), value }];
-      }),
-    );
     [70, 50, 30].forEach((level) => {
       rsiSeries.createPriceLine({
         price: level,
@@ -205,125 +192,9 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       });
     });
 
-    if (signal) {
-      const isBullish = signal.direction === 'bullish';
-      const signalColor = isBullish ? '#27d9ae' : '#fb7185';
-      const priceDivergence = priceChart.addSeries(LineSeries, {
-        color: signalColor,
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-      });
-      priceDivergence.setData([
-        { time: toTime(signal.startTime), value: signal.priceStart },
-        { time: toTime(signal.endTime), value: signal.priceEnd },
-      ]);
+    const markers = createSeriesMarkers(candleSeries, []);
 
-      const rsiDivergence = rsiChart.addSeries(LineSeries, {
-        color: signalColor,
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-      });
-      rsiDivergence.setData([
-        { time: toTime(signal.startTime), value: signal.rsiStart },
-        { time: toTime(signal.endTime), value: signal.rsiEnd },
-      ]);
-
-      const priceMarkers: SeriesMarker<Time>[] = [
-        {
-          time: toTime(signal.startTime),
-          position: isBullish ? 'belowBar' : 'aboveBar',
-          color: signalColor,
-          shape: 'circle',
-          text: '1',
-          size: 1.2,
-        },
-        {
-          time: toTime(signal.endTime),
-          position: isBullish ? 'belowBar' : 'aboveBar',
-          color: signalColor,
-          shape: 'circle',
-          text: isBullish ? 'Бычья дивергенция' : 'Медвежья дивергенция',
-          size: 1.5,
-        },
-      ];
-      createSeriesMarkers(candleSeries, priceMarkers);
-      createSeriesMarkers(rsiSeries, [
-        { time: toTime(signal.startTime), position: 'inBar', color: signalColor, shape: 'circle', size: 1 },
-        { time: toTime(signal.endTime), position: 'inBar', color: signalColor, shape: 'circle', size: 1 },
-      ]);
-    }
-
-    if (formation) {
-      // The swept level itself: a solid line across the chart, like a
-      // horizontal support/resistance drawn by hand.
-      const bullish = formation.direction === 'bullish';
-      const formationColor = bullish ? '#27d9ae' : '#fb7185';
-      const lowSweep = formation.pattern === 'low_sweep';
-      const imbalance = formation.pattern === 'imbalance_50';
-
-      if (imbalance) {
-        // The 50% Fibonacci level of the move plus the two borders of the gap.
-        candleSeries.createPriceLine({
-          price: formation.level,
-          color: formationColor,
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          axisLabelVisible: true,
-          title: 'FIB 50%',
-        });
-        const zoneColor = bullish ? 'rgba(39, 217, 174, 0.5)' : 'rgba(251, 113, 133, 0.5)';
-        if (formation.zoneLow !== undefined) {
-          candleSeries.createPriceLine({ price: formation.zoneLow, color: zoneColor, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'ИМБ' });
-        }
-        if (formation.zoneHigh !== undefined) {
-          candleSeries.createPriceLine({ price: formation.zoneHigh, color: zoneColor, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'ИМБ' });
-        }
-      } else {
-        candleSeries.createPriceLine({
-          price: formation.level,
-          color: formationColor,
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
-          axisLabelVisible: true,
-          title: lowSweep ? 'ЛОУ' : 'ХАЙ',
-        });
-      }
-
-      const formationMarkers: SeriesMarker<Time>[] = [
-        {
-          time: toTime(formation.levelTime),
-          position: imbalance
-            ? (bullish ? 'belowBar' : 'aboveBar')
-            : lowSweep ? 'belowBar' : 'aboveBar',
-          color: bullish ? 'rgba(39, 217, 174, 0.55)' : 'rgba(251, 113, 133, 0.55)',
-          shape: 'circle',
-          text: imbalance ? 'импульс' : lowSweep ? 'прошлый лоу' : 'прошлый хай',
-          size: 1,
-        },
-        {
-          time: toTime(formation.candleTime),
-          position: imbalance
-            ? (bullish ? 'belowBar' : 'aboveBar')
-            : lowSweep ? 'belowBar' : 'aboveBar',
-          color: formationColor,
-          shape: imbalance ? (bullish ? 'arrowUp' : 'arrowDown') : lowSweep ? 'arrowUp' : 'arrowDown',
-          text: imbalance ? 'Имбаланс 50%' : lowSweep ? 'Свек лоя' : 'Свек хая',
-          size: 1.5,
-        },
-      ];
-      createSeriesMarkers(candleSeries, formationMarkers);
-    }
-
-    const visibleRange = { from: data.length - 105, to: data.length + 5 };
-    priceChart.timeScale().setVisibleLogicalRange(visibleRange);
-    rsiChart.timeScale().setVisibleLogicalRange(visibleRange);
-
+    // Keep the price and RSI panes on the same visible window.
     let syncingRange = false;
     const syncPriceRange = (range: { from: number; to: number } | null) => {
       if (!range || syncingRange) return;
@@ -340,28 +211,7 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
     priceChart.timeScale().subscribeVisibleLogicalRangeChange(syncPriceRange);
     rsiChart.timeScale().subscribeVisibleLogicalRangeChange(syncRsiRange);
 
-    const bundle: ChartBundle = {
-      priceChart,
-      rsiChart,
-      candleSeries,
-      volumeSeries,
-      ma7,
-      ma25,
-      rsiSeries,
-      data,
-      rsiValues,
-    };
-    chartRef.current = bundle;
-
-    const latest = data[data.length - 1];
-    setLegend({
-      open: latest.open,
-      high: latest.high,
-      low: latest.low,
-      close: latest.close,
-      rsi: rsiValues[rsiValues.length - 1] ?? 50,
-    });
-
+    // Crosshair on one pane drives the legend and mirrors onto the other.
     let syncingCrosshair = false;
     priceChart.subscribeCrosshairMove((parameter) => {
       if (syncingCrosshair) return;
@@ -396,6 +246,20 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
     resizeObserver.observe(priceContainer);
     resizeObserver.observe(rsiContainer);
 
+    chartRef.current = {
+      priceChart,
+      rsiChart,
+      candleSeries,
+      volumeSeries,
+      ma7,
+      ma25,
+      rsiSeries,
+      markers,
+      data: [],
+      rsiValues: [],
+    };
+    setChartVersion((value) => value + 1);
+
     return () => {
       resizeObserver.disconnect();
       priceChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncPriceRange);
@@ -404,16 +268,24 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       priceChart.remove();
       rsiChart.remove();
     };
-  }, [symbol, timeframe, signal, formation, rsiPeriod]);
+  }, []);
 
-  // Incremental update: live candles arriving over WebSocket never rebuild the chart.
+  /**
+   * 2) Live data: WebSocket ticks and REST refreshes stream into the series
+   * without ever rebuilding the chart. The viewport is preserved — a user
+   * pinned to the right edge follows the newest candle, a scrolled-back view
+   * stays where it is.
+   */
   useEffect(() => {
     const bundle = chartRef.current;
     if (!bundle || candles.length === 0) return;
 
     const latest = candles[candles.length - 1];
     const previous = bundle.data[bundle.data.length - 1];
-    const sameSeries = bundle.data.length === candles.length && previous !== undefined && previous.time === latest.time;
+    const sameSeries =
+      bundle.data.length === candles.length && previous !== undefined && previous.time === latest.time;
+    const prevRange = sameSeries ? null : bundle.priceChart.timeScale().getVisibleLogicalRange();
+    const prevLength = bundle.data.length;
 
     if (sameSeries) {
       bundle.candleSeries.update({ ...latest, time: toTime(latest.time) });
@@ -437,6 +309,22 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
     bundle.ma7.setData(calculateSMA(candles, 7).map((point) => ({ ...point, time: toTime(point.time) })));
     bundle.ma25.setData(calculateSMA(candles, 25).map((point) => ({ ...point, time: toTime(point.time) })));
 
+    if (!sameSeries) {
+      const timeScale = bundle.priceChart.timeScale();
+      // Snap to the newest candles when the view was at the right edge (or empty);
+      // otherwise keep the user's position within the new data.
+      const atEdge = prevRange !== null && prevRange.to >= prevLength - 2.5;
+      const range =
+        prevRange === null || atEdge
+          ? { from: Math.max(0, candles.length - 105), to: candles.length + 5 }
+          : {
+              from: Math.max(0, prevRange.from),
+              to: Math.min(candles.length + 5, Math.max(prevRange.from + 10, prevRange.to)),
+            };
+      timeScale.setVisibleLogicalRange(range);
+      bundle.rsiChart.timeScale().setVisibleLogicalRange(range);
+    }
+
     setLegend({
       open: latest.open,
       high: latest.high,
@@ -444,7 +332,154 @@ export default function PriceChart({ symbol, timeframe, candles, signal, formati
       close: latest.close,
       rsi: rsi[rsi.length - 1] ?? 50,
     });
-  }, [candles, rsiPeriod]);
+  }, [candles, rsiPeriod, chartVersion]);
+
+  /**
+   * 3) Signal and formation overlays: added and removed surgically whenever
+   * the selection changes — the chart itself is never rebuilt.
+   */
+  useEffect(() => {
+    const bundle = chartRef.current;
+    if (!bundle || chartVersion === 0) return;
+
+    const extraSeries: { chart: IChartApi; series: ISeriesApi<'Line'> }[] = [];
+    const priceLines: IPriceLine[] = [];
+    const markerList: SeriesMarker<Time>[] = [];
+
+    if (signal) {
+      const isBullish = signal.direction === 'bullish';
+      const signalColor = isBullish ? '#27d9ae' : '#fb7185';
+      const priceDivergence = bundle.priceChart.addSeries(LineSeries, {
+        color: signalColor,
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      priceDivergence.setData([
+        { time: toTime(signal.startTime), value: signal.priceStart },
+        { time: toTime(signal.endTime), value: signal.priceEnd },
+      ]);
+      extraSeries.push({ chart: bundle.priceChart, series: priceDivergence });
+
+      const rsiDivergence = bundle.rsiChart.addSeries(LineSeries, {
+        color: signalColor,
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      rsiDivergence.setData([
+        { time: toTime(signal.startTime), value: signal.rsiStart },
+        { time: toTime(signal.endTime), value: signal.rsiEnd },
+      ]);
+      extraSeries.push({ chart: bundle.rsiChart, series: rsiDivergence });
+
+      markerList.push(
+        {
+          time: toTime(signal.startTime),
+          position: isBullish ? 'belowBar' : 'aboveBar',
+          color: signalColor,
+          shape: 'circle',
+          text: '1',
+          size: 1.2,
+        },
+        {
+          time: toTime(signal.endTime),
+          position: isBullish ? 'belowBar' : 'aboveBar',
+          color: signalColor,
+          shape: 'circle',
+          text: isBullish ? 'Бычья дивергенция' : 'Медвежья дивергенция',
+          size: 1.5,
+        },
+      );
+    }
+
+    if (formation) {
+      const bullish = formation.direction === 'bullish';
+      const formationColor = bullish ? '#27d9ae' : '#fb7185';
+      const lowSweep = formation.pattern === 'low_sweep';
+      const imbalance = formation.pattern === 'imbalance_50';
+
+      if (imbalance) {
+        // The 50% Fibonacci level of the move plus the two borders of the gap.
+        priceLines.push(
+          bundle.candleSeries.createPriceLine({
+            price: formation.level,
+            color: formationColor,
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: 'FIB 50%',
+          }),
+        );
+        const zoneColor = bullish ? 'rgba(39, 217, 174, 0.5)' : 'rgba(251, 113, 133, 0.5)';
+        if (formation.zoneLow !== undefined) {
+          priceLines.push(
+            bundle.candleSeries.createPriceLine({
+              price: formation.zoneLow,
+              color: zoneColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: 'ИМБ',
+            }),
+          );
+        }
+        if (formation.zoneHigh !== undefined) {
+          priceLines.push(
+            bundle.candleSeries.createPriceLine({
+              price: formation.zoneHigh,
+              color: zoneColor,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: 'ИМБ',
+            }),
+          );
+        }
+      } else {
+        priceLines.push(
+          bundle.candleSeries.createPriceLine({
+            price: formation.level,
+            color: formationColor,
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: lowSweep ? 'ЛОУ' : 'ХАЙ',
+          }),
+        );
+      }
+
+      markerList.push(
+        {
+          time: toTime(formation.levelTime),
+          position: (imbalance ? bullish : lowSweep) ? 'belowBar' : 'aboveBar',
+          color: bullish ? 'rgba(39, 217, 174, 0.55)' : 'rgba(251, 113, 133, 0.55)',
+          shape: 'circle',
+          text: imbalance ? 'импульс' : lowSweep ? 'прошлый лоу' : 'прошлый хай',
+          size: 1,
+        },
+        {
+          time: toTime(formation.candleTime),
+          position: (imbalance ? bullish : lowSweep) ? 'belowBar' : 'aboveBar',
+          color: formationColor,
+          shape: (imbalance ? bullish : lowSweep) ? 'arrowUp' : 'arrowDown',
+          text: imbalance ? 'Имбаланс 50%' : lowSweep ? 'Свек лоя' : 'Свек хая',
+          size: 1.5,
+        },
+      );
+    }
+
+    bundle.markers.setMarkers(markerList);
+
+    return () => {
+      for (const { chart, series } of extraSeries) chart.removeSeries(series);
+      for (const line of priceLines) bundle.candleSeries.removePriceLine(line);
+    };
+  }, [signal, formation, chartVersion]);
 
   const positive = (legend?.close ?? 0) >= (legend?.open ?? 0);
 

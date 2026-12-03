@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowDownUp,
   ArrowUpRight,
   BarChart3,
+  CandlestickChart,
   ChevronRight,
   Clock3,
   Crosshair,
@@ -15,6 +17,7 @@ import {
   Target,
   TrendingDown,
   TrendingUp,
+  Waves,
   X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -125,12 +128,17 @@ export default function TerminalPage() {
     selectedTimeframe,
     selectMarket,
     openSignal,
+    openFormation,
     clearSelectedSignal,
     isScanning,
     progress,
     scanMessage,
     startAllScanners,
     settings,
+    coinScan,
+    coinScanRunning,
+    quickScanEnabled,
+    updateQuickScanEnabled,
   } = useTerminal();
   const {
     exchangeLabel,
@@ -307,6 +315,142 @@ export default function TerminalPage() {
               <span>Данные: {exchangeLabel}</span>
               <span>Обновлено: {updatedLabel}</span>
             </div>
+          </section>
+
+          <section className="panel coin-scan-panel">
+            <div className="section-heading coin-scan-heading">
+              <div>
+                <span className="panel-icon purple"><Radar size={17} /></span>
+                <div>
+                  <h2>Анализ монеты {coin.base}/USDT</h2>
+                  <p>
+                    {coinScanRunning
+                      ? `Сканируем ${candles?.length ?? 0} свечей всеми детекторами…`
+                      : coinScan
+                        ? `Пройдено ${candles?.length ?? 0} свечей · дивергенции: ${coinScan.divergences.length} · свипы: ${coinScan.formations.length} · имбалансы: ${coinScan.imbalances.length}`
+                        : 'Все детекторы проходят по свечам открытой монеты автоматически'}
+                  </p>
+                </div>
+              </div>
+              <div className="coin-scan-toggles">
+                <button
+                  className={`scan-toggle-chip divergence ${quickScanEnabled.divergence ? 'on' : ''}`}
+                  onClick={() => updateQuickScanEnabled({ divergence: !quickScanEnabled.divergence })}
+                >
+                  <Waves size={13} />Дивергенции
+                  {coinScan && <b>{coinScan.divergences.length}</b>}
+                </button>
+                <button
+                  className={`scan-toggle-chip sweep ${quickScanEnabled.formation ? 'on' : ''}`}
+                  onClick={() => updateQuickScanEnabled({ formation: !quickScanEnabled.formation })}
+                >
+                  <CandlestickChart size={13} />Свипы
+                  {coinScan && <b>{coinScan.formations.length}</b>}
+                </button>
+                <button
+                  className={`scan-toggle-chip imbalance ${quickScanEnabled.imbalance ? 'on' : ''}`}
+                  onClick={() => updateQuickScanEnabled({ imbalance: !quickScanEnabled.imbalance })}
+                >
+                  <ArrowDownUp size={13} />Имбаланс 50%
+                  {coinScan && <b>{coinScan.imbalances.length}</b>}
+                </button>
+              </div>
+            </div>
+
+            {!quickScanEnabled.divergence && !quickScanEnabled.formation && !quickScanEnabled.imbalance ? (
+              <div className="coin-scan-off">
+                <ShieldCheck size={16} />
+                <span>Все сканеры монеты выключены — включите любой, чтобы увидеть, что было на графике.</span>
+              </div>
+            ) : coinScanRunning && !coinScan ? (
+              <div className="coin-scan-off">
+                <i className="scanning-pulse" />
+                <span>Анализируем историю свечей…</span>
+              </div>
+            ) : coinScan ? (
+              <div className="coin-scan-grid">
+                <div className="coin-scan-column">
+                  <div className="coin-scan-col-head"><Waves size={14} /><span>Дивергенции</span><b>{coinScan.divergences.length}</b></div>
+                  {coinScan.divergences.length > 0 ? (
+                    <div className="coin-scan-list">
+                      {[...coinScan.divergences]
+                        .sort((a, b) => b.endTime - a.endTime)
+                        .slice(0, 8)
+                        .map((signal) => (
+                          <button
+                            key={signal.id}
+                            className={`coin-scan-item ${signal.direction}`}
+                            onClick={() => { openSignal(signal); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                          >
+                            <SignalBadge signal={signal} compact />
+                            <span className="coin-scan-item-time">{timeAgo(signal.endTime)}</span>
+                            <ScoreMeter value={signal.score} />
+                          </button>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="coin-scan-empty">Не найдено</div>
+                  )}
+                </div>
+                <div className="coin-scan-column">
+                  <div className="coin-scan-col-head"><CandlestickChart size={14} /><span>Свечные формации</span><b>{coinScan.formations.length}</b></div>
+                  {coinScan.formations.length > 0 ? (
+                    <div className="coin-scan-list">
+                      {[...coinScan.formations]
+                        .sort((a, b) => b.candleTime - a.candleTime)
+                        .slice(0, 8)
+                        .map((formation) => (
+                          <button
+                            key={formation.id}
+                            className={`coin-scan-item ${formation.direction}`}
+                            onClick={() => { openFormation(formation); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                          >
+                            <span className={`signal-badge ${formation.direction}`}>
+                              {formation.direction === 'bullish' ? <ArrowUpRight size={13} /> : <TrendingDown size={13} />}
+                              {formationPatternLabel(formation.pattern)}
+                            </span>
+                            <span className="coin-scan-item-time">{timeAgo(formation.candleTime)}</span>
+                            <ScoreMeter value={formation.score} />
+                          </button>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="coin-scan-empty">Не найдено</div>
+                  )}
+                </div>
+                <div className="coin-scan-column">
+                  <div className="coin-scan-col-head"><ArrowDownUp size={14} /><span>Имбаланс 50%</span><b>{coinScan.imbalances.length}</b></div>
+                  {coinScan.imbalances.length > 0 ? (
+                    <div className="coin-scan-list">
+                      {[...coinScan.imbalances]
+                        .sort((a, b) => b.candleTime - a.candleTime)
+                        .slice(0, 8)
+                        .map((imbalance) => (
+                          <button
+                            key={imbalance.id}
+                            className={`coin-scan-item ${imbalance.direction}`}
+                            onClick={() => { openFormation(imbalance); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                          >
+                            <span className={`signal-badge ${imbalance.direction}`}>
+                              {imbalance.direction === 'bullish' ? <ArrowUpRight size={13} /> : <TrendingDown size={13} />}
+                              {imbalance.direction === 'bullish' ? 'Бычий имбаланс' : 'Медвежий имбаланс'}
+                            </span>
+                            <span className="coin-scan-item-time">{timeAgo(imbalance.candleTime)}</span>
+                            <ScoreMeter value={imbalance.score} />
+                          </button>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="coin-scan-empty">Не найдено</div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="coin-scan-off">
+                <i className="scanning-pulse" />
+                <span>Ожидание свечей…</span>
+              </div>
+            )}
           </section>
 
           <div className="terminal-info-grid">

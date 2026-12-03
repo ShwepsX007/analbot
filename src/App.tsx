@@ -24,7 +24,7 @@ export default function App() {
             </div>
             <footer className="app-footer">
               <span>ANALBOT <i>·</i> Formation Terminal</span>
-              <span>RSI Divergence · Candle Sweep · Imbalance Engine v0.4 · Binance / Bybit / Gate</span>
+              <span>RSI Divergence · Candle Sweep · Imbalance Engine v0.5 · Binance / Bybit / Gate</span>
               <span>Реальные данные бирж · Не является инвестиционной рекомендацией</span>
             </footer>
           </div>

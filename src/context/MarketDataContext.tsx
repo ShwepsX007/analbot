@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -18,6 +19,8 @@ export type LoadStatus = 'loading' | 'ready' | 'error';
 
 const TICKER_POLL_MS = 15_000;
 const FALLBACK_POLL_MS = 10_000;
+/** Data older than this is considered stale, whatever the socket status says. */
+const FRESH_AFTER_MS = 12_000;
 
 /** Deep link support: /?exchange=bybit&symbol=ETH&tf=4h */
 function readInitialMarket(): { exchange: ExchangeId; symbol: string; timeframe: Timeframe } {
@@ -88,6 +91,7 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
 
   const [streamStatus, setStreamStatus] = useState<StreamStatus>('connecting');
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
+  const lastUpdateRef = useRef<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const base = getCoin(symbol).base;
@@ -245,14 +249,22 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
     };
   }, [exchange, reloadKey]);
 
-  // Back-up polling: keeps the chart fresh whenever the socket is not live.
   useEffect(() => {
-    if (candleStatus === 'error' || streamStatus === 'live') return undefined;
+    lastUpdateRef.current = lastUpdate;
+  }, [lastUpdate]);
+
+  // Back-up polling: the chart must stay fresh even when the socket is open
+  // but silent. Re-poll whenever no candle arrived over the stream recently.
+  useEffect(() => {
+    if (candleStatus === 'error') return undefined;
 
     const controller = new AbortController();
     const timer = window.setInterval(() => {
+      const fresh = lastUpdateRef.current !== null && Date.now() - lastUpdateRef.current < FRESH_AFTER_MS;
+      if (fresh) return;
       fetchKlines(exchange, base, timeframe, { limit: KLINES_LIMIT, signal: controller.signal })
         .then((list) => {
+          if (controller.signal.aborted) return;
           setCandles(list);
           setLastUpdate(Date.now());
         })
@@ -265,7 +277,7 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [exchange, base, timeframe, streamStatus, candleStatus]);
+  }, [exchange, base, timeframe, reloadKey, candleStatus]);
 
   const getTicker = useCallback((coinBase: string) => tickers[coinBase], [tickers]);
 

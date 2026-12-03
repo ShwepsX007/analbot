@@ -8,16 +8,19 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { getCoin } from '../data/coins';
 import { getExchange } from '../data/exchanges';
 import { describeError, fetchKlinesCached } from '../data/exchanges/client';
 import { detectFormations, detectImbalance50 } from '../lib/candleFormations';
 import { detectDivergences } from '../lib/indicators';
+import { quickScanCoin, type CoinScanResult, type QuickScanToggles } from '../lib/quickScan';
 import { divergenceVisible, formationVisible, imbalanceVisible } from '../lib/signals';
 import {
   DEFAULT_FORMATION_SETTINGS,
   DEFAULT_IMBALANCE_SETTINGS,
   DEFAULT_SCAN_SETTINGS,
   TIMEFRAMES,
+  type Candle,
   type Coin,
   type DivergenceSignal,
   type FormationSettings,
@@ -27,6 +30,24 @@ import {
   type Timeframe,
 } from '../types';
 import { useMarketData } from './MarketDataContext';
+
+const QUICK_SCAN_KEY = 'analbot-quick-scanners';
+
+function readQuickScanToggles(): QuickScanToggles {
+  const fallback: QuickScanToggles = { divergence: true, formation: true, imbalance: true };
+  try {
+    const raw = window.localStorage.getItem(QUICK_SCAN_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<QuickScanToggles>;
+    return {
+      divergence: parsed.divergence ?? true,
+      formation: parsed.formation ?? true,
+      imbalance: parsed.imbalance ?? true,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 /** The three independent scanners of the terminal. */
 type ScannerKind = 'divergence' | 'formation' | 'imbalance';
@@ -83,6 +104,11 @@ interface TerminalContextValue {
   openSignal: (signal: DivergenceSignal) => void;
   openFormation: (formation: FormationSignal) => void;
   clearSelectedSignal: () => void;
+  /** Automatic whole-history analysis of the open market. */
+  coinScan: CoinScanResult | null;
+  coinScanRunning: boolean;
+  quickScanEnabled: QuickScanToggles;
+  updateQuickScanEnabled: (patch: Partial<QuickScanToggles>) => void;
 }
 
 const TerminalContext = createContext<TerminalContextValue | null>(null);
@@ -177,7 +203,7 @@ function settingsSignature(
 }
 
 export function TerminalProvider({ children }: { children: ReactNode }) {
-  const { exchange, tickers, symbol, timeframe, selectMarket: selectMarketData, universe } = useMarketData();
+  const { exchange, tickers, symbol, timeframe, selectMarket: selectMarketData, universe, candles } = useMarketData();
 
   const [settings, setSettings] = useState<ScanSettings>(DEFAULT_SCAN_SETTINGS);
   const [formationSettings, setFormationSettings] = useState<FormationSettings>(DEFAULT_FORMATION_SETTINGS);
@@ -640,6 +666,80 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     setSelectedFormation(null);
   }, []);
 
+  /**
+   * Coin quick scan: whenever a market is opened in the terminal (or its
+   * candles/settings change), every enabled detector runs over the whole
+   * loaded history of that coin — «показывать что было». Results live only
+   * in the terminal panel and never mix with the scanner lists.
+   */
+  const [quickScanEnabled, setQuickScanEnabled] = useState<QuickScanToggles>(readQuickScanToggles);
+  const [coinScan, setCoinScan] = useState<CoinScanResult | null>(null);
+  const [coinScanRunning, setCoinScanRunning] = useState(false);
+  const marketCandlesRef = useRef<Candle[] | null>(null);
+
+  useEffect(() => {
+    marketCandlesRef.current = candles;
+  }, [candles]);
+
+  const updateQuickScanEnabled = useCallback((patch: Partial<QuickScanToggles>) => {
+    setQuickScanEnabled((current) => {
+      const next = { ...current, ...patch };
+      try {
+        window.localStorage.setItem(QUICK_SCAN_KEY, JSON.stringify(next));
+      } catch {
+        // private mode etc. — the toggles simply won't persist
+      }
+      return next;
+    });
+  }, []);
+
+  // Rescan when the market, the candle count (new bar), the toggles or the
+  // scanner settings change. Intra-bar WebSocket ticks deliberately do not
+  // restart the debounce, so a live chart never starves the analysis.
+  const candleCount = candles?.length ?? 0;
+  useEffect(() => {
+    const anyEnabled = quickScanEnabled.divergence || quickScanEnabled.formation || quickScanEnabled.imbalance;
+    const data = marketCandlesRef.current;
+    if (!anyEnabled || !data || data.length < 20) {
+      setCoinScan(null);
+      setCoinScanRunning(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setCoinScanRunning(true);
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const scanCandles = marketCandlesRef.current;
+      if (!scanCandles || scanCandles.length < 20) {
+        setCoinScanRunning(false);
+        return;
+      }
+      const scanCoin = getCoin(symbol);
+      const volume24h = tickersRef.current[scanCoin.base]?.volume24h ?? 0;
+      const result = quickScanCoin(
+        scanCoin,
+        timeframe,
+        scanCandles,
+        settingsRef.current,
+        formationSettingsRef.current,
+        imbalanceSettingsRef.current,
+        exchange,
+        volume24h,
+        quickScanEnabled,
+      );
+      if (!cancelled) {
+        setCoinScan(result);
+        setCoinScanRunning(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [symbol, timeframe, candleCount, quickScanEnabled, exchange, settings, formationSettings, imbalanceSettings]);
+
   /** Same task estimate the scan loop builds, for the "Проверок" counters. */
   const estimatedChecks = useMemo(() => {
     const divActive = divergenceScanActive(settings);
@@ -737,6 +837,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       openSignal,
       openFormation,
       clearSelectedSignal,
+      coinScan,
+      coinScanRunning,
+      quickScanEnabled,
+      updateQuickScanEnabled,
     }),
     [
       settings,
@@ -784,6 +888,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       openSignal,
       openFormation,
       clearSelectedSignal,
+      coinScan,
+      coinScanRunning,
+      quickScanEnabled,
+      updateQuickScanEnabled,
     ],
   );
 
