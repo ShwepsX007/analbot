@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDownUp,
   CandlestickChart,
   ChevronRight,
   Crosshair,
@@ -19,7 +20,7 @@ import { ageInBars, barsAgoLabel } from '../lib/signals';
 import { formationPatternLabel, formatPrice, type DivergenceSignal, type FormationSignal } from '../types';
 import { CoinIcon } from './SignalBadge';
 
-type FeedTab = 'divergences' | 'candles';
+type FeedTab = 'divergences' | 'candles' | 'imbalance';
 
 function timeAgo(timestamp: number): string {
   const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
@@ -84,11 +85,39 @@ function FormationFeedSignal({ formation, selected, onOpen }: { formation: Forma
   );
 }
 
+function ImbalanceFeedSignal({ formation, selected, onOpen }: { formation: FormationSignal; selected: boolean; onOpen: () => void }) {
+  const coin = getCoin(formation.symbol);
+  const bullish = formation.direction === 'bullish';
+  return (
+    <button className={`feed-signal ${formation.direction} ${selected ? 'selected' : ''}`} onClick={onOpen}>
+      <span className="feed-signal-accent" />
+      <span className="feed-signal-top">
+        <CoinIcon base={coin.base} color={coin.color} size={28} />
+        <span className="feed-signal-coin">
+          <b>{coin.base}<small>/USDT</small></b>
+          <span className="feed-signal-meta"><ExchangeBadge id={formation.exchange} /><small>{formation.timeframe.toUpperCase()} · {timeAgo(formation.detectedAt)}</small></span>
+        </span>
+        <span className={`feed-direction ${formation.direction}`}>{bullish ? '↗' : '↘'}</span>
+      </span>
+      <span className="feed-signal-name">
+        <b>Имбаланс 50% · {bullish ? 'бычий' : 'медвежий'}</b>
+        <small>Оценка {formation.score}% · {barsAgoLabel(ageInBars(formation.candleTime, formation.timeframe))}</small>
+      </span>
+      <span className="feed-signal-data">
+        <span><small>Fib 50%</small><b>{formatPrice(formation.fibLevel ?? formation.level)}</b></span>
+        <span><small>Зона</small><b>{formatPrice(formation.zoneLow ?? formation.level)}–{formatPrice(formation.zoneHigh ?? formation.level)}</b></span>
+      </span>
+      <span className="feed-signal-open"><Crosshair size={12} />Показать на графике</span>
+    </button>
+  );
+}
+
 export default function SignalFeed() {
   const navigate = useNavigate();
   const {
     signals,
     formationSignals,
+    imbalanceSignals,
     selectedSignal,
     selectedFormation,
     isScanning,
@@ -97,12 +126,14 @@ export default function SignalFeed() {
     totalChecks,
     hasUnseenSignals,
     hasUnseenFormations,
+    hasUnseenImbalances,
     startAllScanners,
     stopAllScanners,
     openSignal,
     openFormation,
     markSignalsSeen,
     markFormationsSeen,
+    markImbalancesSeen,
   } = useTerminal();
   const [activeTab, setActiveTab] = useState<FeedTab>('divergences');
 
@@ -116,6 +147,11 @@ export default function SignalFeed() {
   const feedFormations = useMemo(
     () => [...formationSignals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
     [formationSignals],
+  );
+
+  const feedImbalances = useMemo(
+    () => [...imbalanceSignals].sort((a, b) => b.detectedAt - a.detectedAt || b.score - a.score),
+    [imbalanceSignals],
   );
 
   const openOnChart = (signal: DivergenceSignal) => {
@@ -165,6 +201,19 @@ export default function SignalFeed() {
           <span>Свечные</span>
           {feedFormations.length > 0 && <b>{feedFormations.length}</b>}
         </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'imbalance'}
+          className={`feed-tab ${activeTab === 'imbalance' ? 'active' : ''} ${hasUnseenImbalances ? 'has-new' : ''}`}
+          onClick={() => {
+            setActiveTab('imbalance');
+            markImbalancesSeen();
+          }}
+        >
+          <ArrowDownUp size={14} />
+          <span>Имбаланс</span>
+          {feedImbalances.length > 0 && <b>{feedImbalances.length}</b>}
+        </button>
       </div>
 
       {isScanning && (
@@ -194,6 +243,15 @@ export default function SignalFeed() {
               onOpen={() => openFormationOnChart(formation)}
             />
           ))
+        ) : activeTab === 'imbalance' && feedImbalances.length > 0 ? (
+          feedImbalances.map((imbalance) => (
+            <ImbalanceFeedSignal
+              key={imbalance.id}
+              formation={imbalance}
+              selected={selectedFormation?.id === imbalance.id}
+              onOpen={() => openFormationOnChart(imbalance)}
+            />
+          ))
         ) : isScanning ? (
           <div className="feed-empty">
             <div className="feed-radar"><span /><Radar size={25} /></div>
@@ -201,7 +259,9 @@ export default function SignalFeed() {
             <p>
               {activeTab === 'divergences'
                 ? 'Новые дивергенции будут появляться здесь сразу после обнаружения.'
-                : 'Свежие свипы прошлого лоя будут появляться здесь сразу после обнаружения.'}
+                : activeTab === 'candles'
+                  ? 'Свежие свипы прошлого лоя будут появляться здесь сразу после обнаружения.'
+                  : 'Незакрытые имбалансы 50% будут появляться здесь сразу после обнаружения.'}
             </p>
           </div>
         ) : (
@@ -211,7 +271,9 @@ export default function SignalFeed() {
             <p>
               {activeTab === 'divergences'
                 ? 'Запустите сканер — лента начнёт наполняться найденными дивергенциями.'
-                : 'Запустите сканер — лента начнёт наполняться свечными формациями.'}
+                : activeTab === 'candles'
+                  ? 'Запустите сканер — лента начнёт наполняться свечными формациями.'
+                  : 'Запустите сканер — лента начнёт наполняться имбалансами 50%.'}
             </p>
             <button className="feed-start-button" onClick={startAllScanners}><Play size={12} fill="currentColor" />Запустить сканер</button>
           </div>
@@ -222,9 +284,9 @@ export default function SignalFeed() {
         {isScanning ? (
           <button onClick={stopAllScanners}><Square size={11} fill="currentColor" />Остановить</button>
         ) : (
-          <button onClick={startAllScanners} disabled={feedSignals.length === 0 && feedFormations.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{feedSignals.length + feedFormations.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
+          <button onClick={startAllScanners} disabled={feedSignals.length === 0 && feedFormations.length === 0 && feedImbalances.length === 0 && totalChecks === 0}><Play size={11} fill="currentColor" />{feedSignals.length + feedFormations.length + feedImbalances.length > 0 ? 'Сканировать снова' : 'Начать поиск'}</button>
         )}
-        <button onClick={() => navigate(activeTab === 'divergences' ? '/divergences' : '/formations')}><Settings2 size={12} />Настроить<ChevronRight size={12} /></button>
+        <button onClick={() => navigate(activeTab === 'divergences' ? '/divergences' : activeTab === 'candles' ? '/formations' : '/imbalance')}><Settings2 size={12} />Настроить<ChevronRight size={12} /></button>
       </div>
     </aside>
   );

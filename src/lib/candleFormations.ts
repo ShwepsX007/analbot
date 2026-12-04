@@ -227,8 +227,11 @@ interface ImbalanceSetup {
  * 2. the move: the swing extreme before the impulse and the move extreme
  *    after it, at least `minLegAtr` ATRs long;
  * 3. the 50% level `(legLow + legHigh) / 2` lies inside the gap zone;
- * 4. the zone is still UNFILLED — no candle after the gap has traded back
- *    into it (a filled imbalance is worked out and no longer reported);
+ * 4. the zone is still UNFILLED — after the gap no candle may even touch it:
+ *    for a bullish zone (below price) no later low may reach the zone top,
+ *    for a bearish zone (above price) no later high may reach the zone
+ *    bottom. Any penetration, even a slight wick into the zone, means the
+ *    imbalance is worked out and the signal is not reported;
  * 5. «не позже N свечей»: fewer than `maxSignalAgeBars` closed bars have
  *    passed since the move extreme (the high of a bullish move, the low of
  *    a bearish one). At exactly N bars the signal is hidden.
@@ -285,7 +288,9 @@ export function detectImbalance50(
       if (Number.isFinite(legLow) && legHigh - legLow >= minLeg) {
         const fib = (legLow + legHigh) / 2;
         if (fib >= before.high && fib <= after.low) {
-          // Unfilled: nothing after the gap traded back into the zone.
+          // Unfilled: nothing after the gap may even touch the zone — for a
+          // bullish zone below price that means every later low stays above
+          // the zone top (`after.low`).
           let filled = false;
           for (let j = i + 2; j <= last; j += 1) {
             if (candles[j].low <= after.low) { filled = true; break; }
@@ -316,9 +321,13 @@ export function detectImbalance50(
       if (Number.isFinite(legHigh) && legHigh - legLow >= minLeg) {
         const fib = (legLow + legHigh) / 2;
         if (fib >= after.high && fib <= before.low) {
+          // Unfilled: nothing after the gap may even touch the zone — for a
+          // bearish zone above price that means every later high stays below
+          // the zone bottom (`after.high`); a full break through counted
+          // before and let slight wicks slip through.
           let filled = false;
           for (let j = i + 2; j <= last; j += 1) {
-            if (candles[j].high >= before.low) { filled = true; break; }
+            if (candles[j].high >= after.high) { filled = true; break; }
           }
           const ageBars = last - lowIndex;
           if (!filled && ageBars < maxAge) {
